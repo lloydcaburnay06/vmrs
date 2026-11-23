@@ -206,20 +206,106 @@ function LocationsPage({ currentUser }: { currentUser: AuthUser }) {
     </section>
   ) : (
     <div className="space-y-5">
-      <FormModal onClose={resetForm} open={showForm} title={editingId ? `Edit Location #${editingId}` : 'Create Location'}>
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={submitForm}>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-2" onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))} placeholder="Location name" required value={form.name} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-2" onChange={(event) => setForm((prev) => ({ ...prev, address_line: event.target.value }))} placeholder="Address line" value={form.address_line} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, city: event.target.value }))} placeholder="City" value={form.city} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, state: event.target.value }))} placeholder="State / Province" value={form.state} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, postal_code: event.target.value }))} placeholder="Postal code" value={form.postal_code} />
-          <label className="flex items-center gap-2 rounded-xl border border-teal-200 px-3 py-2.5 text-sm text-slate-700">
-            <input checked={form.is_active} onChange={(event) => setForm((prev) => ({ ...prev, is_active: event.target.checked }))} type="checkbox" />
-            Active location
-          </label>
-          <div className="md:col-span-2">
-            <button className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">
-              {saving ? 'Saving...' : editingId ? 'Update Location' : 'Create Location'}
+      <FormModal
+        maxWidthClass="max-w-3xl"
+        onClose={resetForm}
+        open={showForm}
+        subtitle={editingId ? 'Modify dispatch station address, municipality, and active status.' : 'Register a hospital parking bay, outpost, or dispatch station.'}
+        title={editingId ? `Edit Location #${editingId}` : 'Create Location'}
+      >
+        <form className="space-y-5" onSubmit={submitForm}>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2">
+              <span>Location / Station Name <span className="text-rose-500">*</span></span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+                placeholder="e.g. Main Hospital Motorpool Bay 1"
+                required
+                value={form.name}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2">
+              <span>Street Address / Campus Building</span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, address_line: event.target.value }))}
+                placeholder="e.g. MRH Compound, Katipunan Street"
+                value={form.address_line}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>City / Municipality</span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, city: event.target.value }))}
+                placeholder="e.g. Margosatubig"
+                value={form.city}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Province / State</span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, state: event.target.value }))}
+                placeholder="e.g. Zamboanga del Sur"
+                value={form.state}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Postal / ZIP Code</span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, postal_code: event.target.value }))}
+                placeholder="e.g. 7035"
+                value={form.postal_code}
+              />
+            </label>
+
+            <div className="flex items-center pt-5">
+              <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm font-semibold text-slate-700 cursor-pointer hover:bg-slate-100 transition">
+                <input
+                  checked={form.is_active}
+                  className="h-4 w-4 rounded text-teal-600 focus:ring-teal-500"
+                  onChange={(event) => setForm((prev) => ({ ...prev, is_active: event.target.checked }))}
+                  type="checkbox"
+                />
+                Active Dispatch Location
+              </label>
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
+              disabled={saving}
+              type="submit"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Location'
+              ) : (
+                'Create Location'
+              )}
             </button>
           </div>
         </form>

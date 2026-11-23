@@ -5,8 +5,10 @@ export const navigationSections = [
       { label: 'Dashboard', path: '/dashboard' },
       { label: 'Calendar', path: '/calendar' },
       { label: 'Travel Requests', path: '/travel-requests' },
+      { label: 'All Travels', path: '/all-travels' },
       { label: 'Driver Schedules', path: '/driver-schedules' },
       { label: 'Driver Work Schedules', path: '/driver-work-schedules' },
+      { label: 'Driver Profiles', path: '/driver-profile' },
       { label: 'Trip Logs', path: '/trip-logs' },
     ],
   },
@@ -68,9 +70,18 @@ const normalizeApiBase = (value: string | undefined): string => {
   return normalizeBasePath(trimmed)
 }
 
-export const appBasePath = normalizeBasePath(window.__VMRS_BASE_PATH__)
+const readMetaContent = (name: string): string | undefined => {
+  if (typeof document === 'undefined') {
+    return undefined
+  }
+
+  return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? undefined
+}
+
+export const appBasePath = normalizeBasePath(readMetaContent('vmrs-base-path') ?? window.__VMRS_BASE_PATH__)
 export const apiBasePrefix =
   normalizeApiBase(import.meta.env.VITE_API_BASE_URL) ||
+  normalizeApiBase(readMetaContent('vmrs-api-base-url')) ||
   normalizeApiBase(window.__VMRS_API_BASE_URL__) ||
   appBasePath
 

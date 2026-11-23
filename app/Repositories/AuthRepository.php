@@ -17,9 +17,10 @@ class AuthRepository
      */
     public function findActiveUserByEmail(string $email): ?array
     {
-        $sql = "SELECT u.id, u.first_name, u.last_name, u.email, u.password_hash, u.status, r.name AS role_name
+        $sql = "SELECT u.id, u.first_name, u.last_name, u.email, u.password_hash, u.status, u.unit_id, un.name AS unit_name, r.name AS role_name
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id
+                LEFT JOIN units un ON un.id = u.unit_id
                 WHERE u.email = :email
                   AND u.status = 'active'
                 LIMIT 1";
@@ -37,9 +38,10 @@ class AuthRepository
      */
     public function findUserByEmail(string $email): ?array
     {
-        $sql = "SELECT u.id, u.role_id, u.first_name, u.last_name, u.email, u.password_hash, u.status, r.name AS role_name
+        $sql = "SELECT u.id, u.role_id, u.first_name, u.last_name, u.email, u.password_hash, u.status, u.unit_id, un.name AS unit_name, r.name AS role_name
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id
+                LEFT JOIN units un ON un.id = u.unit_id
                 WHERE u.email = :email
                 LIMIT 1";
 
@@ -63,12 +65,15 @@ class AuthRepository
                     u.last_name,
                     u.email,
                     u.phone,
+                    u.unit_id,
+                    un.name AS unit_name,
                     u.status,
                     u.created_at,
                     u.updated_at,
                     r.name AS role
              FROM users u
              INNER JOIN roles r ON r.id = u.role_id
+             LEFT JOIN units un ON un.id = u.unit_id
              WHERE u.id = :id
              LIMIT 1"
         );
@@ -143,8 +148,8 @@ class AuthRepository
     public function createPendingRegistration(array $input): int
     {
         $statement = $this->db->prepare(
-            "INSERT INTO users (role_id, employee_no, first_name, last_name, email, password_hash, phone, status)
-             VALUES (:role_id, :employee_no, :first_name, :last_name, :email, :password_hash, :phone, 'pending')"
+            "INSERT INTO users (role_id, employee_no, first_name, last_name, email, password_hash, phone, unit_id, status)
+             VALUES (:role_id, :employee_no, :first_name, :last_name, :email, :password_hash, :phone, :unit_id, 'pending')"
         );
         $statement->bindValue(':role_id', (int) $input['role_id'], PDO::PARAM_INT);
         $statement->bindValue(':employee_no', $input['employee_no']);
@@ -153,6 +158,8 @@ class AuthRepository
         $statement->bindValue(':email', $input['email']);
         $statement->bindValue(':password_hash', $input['password_hash']);
         $statement->bindValue(':phone', $input['phone']);
+        $unitId = isset($input['unit_id']) && $input['unit_id'] !== null ? (int) $input['unit_id'] : null;
+        $statement->bindValue(':unit_id', $unitId, $unitId !== null ? PDO::PARAM_INT : PDO::PARAM_NULL);
         $statement->execute();
 
         return (int) $this->db->lastInsertId();

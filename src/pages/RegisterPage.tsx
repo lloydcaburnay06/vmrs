@@ -1,17 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import PasswordField from '../components/PasswordField'
 import { apiBasePrefix } from '../config'
 import brandLogo from '../assets/brand-logo-ui.png'
+import type { UnitItem } from '../types'
 
 function RegisterPage() {
+  const [units, setUnits] = useState<UnitItem[]>([])
   const [form, setForm] = useState({
     employee_no: '',
     first_name: '',
     last_name: '',
     email: '',
     phone: '',
+    unit_id: '',
+    other_unit: '',
     password: '',
     password_confirmation: '',
   })
@@ -19,11 +23,55 @@ function RegisterPage() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
 
+  useEffect(() => {
+    let active = true
+    const loadUnits = async () => {
+      try {
+        const response = await fetch(`${apiBasePrefix}/api/units`)
+        const payload = (await response.json()) as { data?: UnitItem[] }
+        if (active && Array.isArray(payload?.data)) {
+          setUnits(payload.data)
+        }
+      } catch {
+        // Fallback gracefully
+      }
+    }
+
+    loadUnits()
+    return () => {
+      active = false
+    }
+  }, [])
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSubmitting(true)
     setError('')
     setMessage('')
+
+    if (!form.unit_id) {
+      setError('Please select or specify your unit / office.')
+      setSubmitting(false)
+      return
+    }
+
+    if (form.unit_id === 'other' && !form.other_unit.trim()) {
+      setError('Please enter your unit / office name.')
+      setSubmitting(false)
+      return
+    }
+
+    const payloadBody = {
+      employee_no: form.employee_no,
+      first_name: form.first_name,
+      last_name: form.last_name,
+      email: form.email,
+      phone: form.phone,
+      password: form.password,
+      password_confirmation: form.password_confirmation,
+      unit_id: form.unit_id !== 'other' ? Number(form.unit_id) : null,
+      other_unit: form.unit_id === 'other' ? form.other_unit.trim() : '',
+    }
 
     try {
       const response = await fetch(`${apiBasePrefix}/api/auth/register`, {
@@ -31,7 +79,7 @@ function RegisterPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payloadBody),
       })
 
       const payload = (await response.json()) as { error?: string; message?: string }
@@ -47,6 +95,8 @@ function RegisterPage() {
         last_name: '',
         email: '',
         phone: '',
+        unit_id: '',
+        other_unit: '',
         password: '',
         password_confirmation: '',
       })
@@ -93,6 +143,36 @@ function RegisterPage() {
               <input className="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40" onChange={(event) => setForm((prev) => ({ ...prev, last_name: event.target.value }))} placeholder="Last name" required value={form.last_name} />
               <input className="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40" onChange={(event) => setForm((prev) => ({ ...prev, email: event.target.value }))} placeholder="Email address" required type="email" value={form.email} />
               <input className="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40" onChange={(event) => setForm((prev) => ({ ...prev, phone: event.target.value }))} placeholder="Phone number" required value={form.phone} />
+
+              <div className="space-y-2">
+                <select
+                  className="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent focus:border-cyan-300 focus:ring-cyan-400/40 [&>option]:bg-slate-900 [&>option]:text-white"
+                  required
+                  value={form.unit_id}
+                  onChange={(event) => setForm((prev) => ({ ...prev, unit_id: event.target.value }))}
+                >
+                  <option value="" disabled className="text-slate-400">
+                    Select Unit / Office
+                  </option>
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.name}
+                    </option>
+                  ))}
+                  <option value="other">Other (Please specify)</option>
+                </select>
+
+                {form.unit_id === 'other' && (
+                  <input
+                    className="w-full rounded-2xl border border-cyan-400/50 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40 animate-in fade-in duration-200"
+                    placeholder="Specify Unit / Office name"
+                    required
+                    value={form.other_unit}
+                    onChange={(event) => setForm((prev) => ({ ...prev, other_unit: event.target.value }))}
+                  />
+                )}
+              </div>
+
               <PasswordField inputClassName="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40" minLength={8} onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))} placeholder="Password (min 8 chars)" required value={form.password} />
               <PasswordField inputClassName="w-full rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-sm text-white outline-none ring-2 ring-transparent placeholder:text-slate-400 focus:border-cyan-300 focus:ring-cyan-400/40" minLength={8} onChange={(event) => setForm((prev) => ({ ...prev, password_confirmation: event.target.value }))} placeholder="Confirm password" required value={form.password_confirmation} />
 

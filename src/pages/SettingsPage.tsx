@@ -155,6 +155,10 @@ function SettingsPage({
                 <p className="mt-1 font-semibold text-slate-900">{profile?.role ?? currentUser.role}</p>
               </div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
+                <p className="text-xs uppercase tracking-wide text-slate-500">Unit / Office</p>
+                <p className="mt-1 font-semibold text-slate-900">{profile?.unit_name ?? currentUser.unit_name ?? 'Not assigned'}</p>
+              </div>
+              <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
                 <p className="text-xs uppercase tracking-wide text-slate-500">Employee No</p>
                 <p className="mt-1 font-semibold text-slate-900">{profile?.employee_no ?? 'Not set'}</p>
               </div>

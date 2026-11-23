@@ -6,15 +6,20 @@ namespace App\Controllers\Api;
 
 use App\Core\Response;
 use App\Repositories\AuthRepository;
+use App\Repositories\UnitRepository;
 use App\Services\AuditLogger;
+use App\Services\LoginThrottle;
 
 class AuthController
 {
     public function __construct(
         private readonly AuthRepository $authRepository,
         private readonly AuditLogger $auditLogger,
+        private readonly LoginThrottle $loginThrottle,
+        private readonly ?UnitRepository $unitRepository = null,
     )
     {
+        
     }
 
     public function login(): void
@@ -29,24 +34,35 @@ class AuthController
             return;
         }
 
+        $ipAddress = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+        if ($this->loginThrottle->isBlocked($email, $ipAddress)) {
+            Response::json(['error' => 'Too many login attempts. Please try again later.'], 429);
+            return;
+        }
+
         $user = $this->authRepository->findUserByEmail($email);
 
         if (!$user || !password_verify($password, (string) $user['password_hash'])) {
+            $this->loginThrottle->recordFailure($email, $ipAddress);
             Response::json(['error' => 'Invalid credentials'], 401);
             return;
         }
 
         if ((string) $user['status'] === 'pending') {
+            $this->loginThrottle->recordFailure($email, $ipAddress);
             Response::json(['error' => 'Your registration is still pending admin approval'], 403);
             return;
         }
 
         if ((string) $user['status'] !== 'active') {
+            $this->loginThrottle->recordFailure($email, $ipAddress);
             Response::json(['error' => 'Your account is not active'], 403);
             return;
         }
 
         session_regenerate_id(true);
+        $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+        $this->loginThrottle->clear($email, $ipAddress);
 
         $_SESSION['auth_user'] = [
             'id' => (int) $user['id'],
@@ -54,6 +70,8 @@ class AuthController
             'last_name' => (string) $user['last_name'],
             'email' => (string) $user['email'],
             'role' => (string) $user['role_name'],
+            'unit_id' => isset($user['unit_id']) && $user['unit_id'] !== null ? (int) $user['unit_id'] : null,
+            'unit_name' => isset($user['unit_name']) && $user['unit_name'] !== null ? (string) $user['unit_name'] : null,
         ];
 
         $this->auditLogger->record($_SESSION['auth_user'], 'auth.login', 'auth', (int) $user['id'], [
@@ -75,33 +93,71 @@ class AuthController
         $phone = isset($input['phone']) ? trim((string) $input['phone']) : '';
         $password = isset($input['password']) ? (string) $input['password'] : '';
         $passwordConfirmation = isset($input['password_confirmation']) ? (string) $input['password_confirmation'] : '';
+        $unitId = isset($input['unit_id']) && is_numeric($input['unit_id']) && (int) $input['unit_id'] > 0 ? (int) $input['unit_id'] : null;
+        $otherUnit = isset($input['other_unit']) ? trim((string) $input['other_unit']) : '';
 
         if ($employeeNo === '' || $firstName === '' || $lastName === '' || $email === '' || $phone === '' || $password === '' || $passwordConfirmation === '') {
             Response::json(['error' => 'All registration fields are required'], 422);
             return;
         }
 
+        $ipAddress = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+        if ($this->loginThrottle->isRegistrationBlocked($ipAddress)) {
+            Response::json(['error' => 'Too many registration attempts. Please try again later.'], 429);
+            return;
+        }
+
+        if ($unitId === null && $otherUnit === '') {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
+            Response::json(['error' => 'Please select or specify your unit / office'], 422);
+            return;
+        }
+
+        if ($otherUnit !== '') {
+            if ($this->unitRepository !== null) {
+                try {
+                    $unitId = $this->unitRepository->findOrCreateByName($otherUnit);
+                } catch (\Throwable $e) {
+                    $this->loginThrottle->recordRegistrationFailure($ipAddress);
+                    Response::json(['error' => 'Invalid unit / office name provided'], 422);
+                    return;
+                }
+            }
+        } elseif ($unitId !== null && $this->unitRepository !== null) {
+            $unitExists = $this->unitRepository->findById($unitId);
+            if (!$unitExists) {
+                $this->loginThrottle->recordRegistrationFailure($ipAddress);
+                Response::json(['error' => 'Selected unit / office does not exist'], 422);
+                return;
+            }
+        }
+
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
             Response::json(['error' => 'A valid email address is required'], 422);
             return;
         }
 
         if (strlen($password) < 8) {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
             Response::json(['error' => 'Password must be at least 8 characters long'], 422);
             return;
         }
 
         if ($password !== $passwordConfirmation) {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
             Response::json(['error' => 'Password confirmation does not match'], 422);
             return;
         }
 
         if ($this->authRepository->emailExists($email)) {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
             Response::json(['error' => 'Email address is already registered'], 409);
             return;
         }
 
         if ($this->authRepository->employeeNoExists($employeeNo)) {
+            $this->loginThrottle->recordRegistrationFailure($ipAddress);
             Response::json(['error' => 'Employee number is already registered'], 409);
             return;
         }
@@ -120,13 +176,17 @@ class AuthController
             'email' => $email,
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             'phone' => $phone,
+            'unit_id' => $unitId,
         ]);
 
         $this->auditLogger->record([], 'auth.registered', 'user', $registrationId, [
             'email' => $email,
             'role' => 'requester',
+            'unit_id' => $unitId,
             'status' => 'pending',
         ]);
+
+        $this->loginThrottle->clearRegistration($ipAddress);
 
         Response::json([
             'message' => 'Registration submitted. Wait for admin approval before logging in.',
@@ -190,6 +250,11 @@ class AuthController
             return;
         }
 
+        if ($currentPassword === '' || !$this->authRepository->verifyPassword($userId, $currentPassword)) {
+            Response::json(['error' => 'Current password is required to update your profile'], 422);
+            return;
+        }
+
         if ($this->authRepository->emailExistsForOtherUser($email, $userId)) {
             Response::json(['error' => 'Email address is already in use'], 422);
             return;
@@ -205,11 +270,6 @@ class AuthController
         if ($newPassword !== '') {
             if (strlen($newPassword) < 8) {
                 Response::json(['error' => 'New password must be at least 8 characters long'], 422);
-                return;
-            }
-
-            if ($currentPassword === '' || !$this->authRepository->verifyPassword($userId, $currentPassword)) {
-                Response::json(['error' => 'Current password is incorrect'], 422);
                 return;
             }
 
@@ -256,7 +316,14 @@ class AuthController
 
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
-            setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+            setcookie(session_name(), '', [
+                'expires' => time() - 42000,
+                'path' => $params['path'],
+                'domain' => $params['domain'],
+                'secure' => (bool) $params['secure'],
+                'httponly' => (bool) $params['httponly'],
+                'samesite' => 'Lax',
+            ]);
         }
 
         session_destroy();

@@ -31,6 +31,7 @@ class TripLogsController
         $startDate = isset($_GET['start_date']) ? trim((string) $_GET['start_date']) : date('Y-m-01');
         $endDate = isset($_GET['end_date']) ? trim((string) $_GET['end_date']) : date('Y-m-t');
         $status = isset($_GET['status']) ? trim((string) $_GET['status']) : null;
+        $driverId = isset($_GET['driver_id']) && (int) $_GET['driver_id'] > 0 ? (int) $_GET['driver_id'] : null;
 
         if (!$this->isDate($startDate) || !$this->isDate($endDate)) {
             Response::json(['error' => 'start_date and end_date must be YYYY-MM-DD'], 422);
@@ -48,7 +49,7 @@ class TripLogsController
         }
 
         Response::json([
-            'data' => $this->repository->allForRole($role, $userId, $startDate, $endDate, $status),
+            'data' => $this->repository->allForRole($role, $userId, $startDate, $endDate, $status, $driverId),
             'range' => ['start_date' => $startDate, 'end_date' => $endDate],
         ]);
     }
@@ -155,6 +156,121 @@ class TripLogsController
                 'status' => (string) ($result['vehicle_status'] ?? ''),
                 'odometer_updated' => $vehicleOdometerUpdated,
             ],
+        ]);
+    }
+
+    public function updateCompleted(int $id, array $authUser): void
+    {
+        if ((string) ($authUser['role'] ?? '') !== 'admin') {
+            Response::json(['error' => 'Only administrators can edit completed trip details.'], 403);
+            return;
+        }
+
+        $input = $this->readJsonInput();
+        $checkOutAt = trim((string) ($input['check_out_at'] ?? ''));
+        $checkInAt = trim((string) ($input['check_in_at'] ?? ''));
+        $startOdometerRaw = $input['start_odometer_km'] ?? null;
+        $endOdometerRaw = $input['end_odometer_km'] ?? null;
+        $fuelUsedRaw = $input['fuel_used_liters'] ?? null;
+        $incidentReport = $this->nullableString($input['incident_report'] ?? null);
+        $driverId = isset($input['driver_id']) && (int) $input['driver_id'] > 0 ? (int) $input['driver_id'] : null;
+
+        if (strlen($checkOutAt) === 16) {
+            $checkOutAt .= ':00';
+        }
+        if (strlen($checkInAt) === 16) {
+            $checkInAt .= ':00';
+        }
+
+        if (!$this->isDateTime($checkOutAt)) {
+            Response::json(['error' => 'check_out_at must be YYYY-MM-DD HH:MM:SS'], 422);
+            return;
+        }
+
+        if (!$this->isDateTime($checkInAt)) {
+            Response::json(['error' => 'check_in_at must be YYYY-MM-DD HH:MM:SS'], 422);
+            return;
+        }
+
+        if (strtotime($checkInAt) < strtotime($checkOutAt)) {
+            Response::json(['error' => 'Return date/time cannot be earlier than departure date/time.'], 422);
+            return;
+        }
+
+        if (!is_numeric($startOdometerRaw)) {
+            Response::json(['error' => 'start_odometer_km must be numeric'], 422);
+            return;
+        }
+
+        $startOdometerKm = (float) $startOdometerRaw;
+        if ($startOdometerKm < 0) {
+            Response::json(['error' => 'start_odometer_km must be non-negative'], 422);
+            return;
+        }
+
+        if (!is_numeric($endOdometerRaw)) {
+            Response::json(['error' => 'end_odometer_km must be numeric'], 422);
+            return;
+        }
+
+        $endOdometerKm = (float) $endOdometerRaw;
+        if ($endOdometerKm < 0) {
+            Response::json(['error' => 'end_odometer_km must be non-negative'], 422);
+            return;
+        }
+
+        if ($endOdometerKm < $startOdometerKm) {
+            Response::json(['error' => 'Return odometer cannot be lower than departure odometer.'], 422);
+            return;
+        }
+
+        $fuelUsedLiters = null;
+        if ($fuelUsedRaw !== null && $fuelUsedRaw !== '') {
+            if (!is_numeric($fuelUsedRaw)) {
+                Response::json(['error' => 'fuel_used_liters must be numeric'], 422);
+                return;
+            }
+
+            $fuelUsedLiters = (float) $fuelUsedRaw;
+            if ($fuelUsedLiters < 0) {
+                Response::json(['error' => 'fuel_used_liters must be non-negative'], 422);
+                return;
+            }
+        }
+
+        $result = $this->repository->updateCompletedTrip($id, [
+            'check_out_at' => $checkOutAt,
+            'check_in_at' => $checkInAt,
+            'start_odometer_km' => $startOdometerKm,
+            'end_odometer_km' => $endOdometerKm,
+            'fuel_used_liters' => $fuelUsedLiters,
+            'incident_report' => $incidentReport,
+            'driver_id' => $driverId,
+        ]);
+
+        if (!(bool) ($result['ok'] ?? false)) {
+            Response::json(['error' => (string) ($result['error'] ?? 'Failed to update trip details.')], 409);
+            return;
+        }
+
+        $distanceKm = $result['distance_km'] ?? number_format(max(0.0, $endOdometerKm - $startOdometerKm), 2, '.', '');
+        $reservationNo = $result['reservation_no'] ?? '';
+
+        $this->auditLogger->record($authUser, 'trip_log.updated', 'trip_log', $id, [
+            'reservation_no' => $reservationNo,
+            'check_out_at' => $checkOutAt,
+            'check_in_at' => $checkInAt,
+            'start_odometer_km' => $startOdometerKm,
+            'end_odometer_km' => $endOdometerKm,
+            'distance_km' => $distanceKm,
+            'fuel_used_liters' => $fuelUsedLiters,
+            'driver_id' => $driverId,
+        ]);
+
+        Response::json([
+            'ok' => true,
+            'data' => $this->repository->findDetailedById($id),
+            'message' => 'Completed trip details updated successfully.',
         ]);
     }
 

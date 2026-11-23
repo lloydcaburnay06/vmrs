@@ -13,6 +13,27 @@ if (!file_exists($sqlFile)) {
     exit(1);
 }
 
+$envFile = __DIR__ . '/../.env';
+if (file_exists($envFile)) {
+    $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    foreach ($lines as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($trimmed, '=')) {
+            continue;
+        }
+        [$k, $v] = explode('=', $trimmed, 2);
+        $k = trim($k);
+        $v = trim($v);
+        if ((str_starts_with($v, '"') && str_ends_with($v, '"')) || (str_starts_with($v, "'") && str_ends_with($v, "'"))) {
+            $v = substr($v, 1, -1);
+        }
+        if (getenv($k) === false) {
+            putenv("{$k}={$v}");
+            $_ENV[$k] = $v;
+        }
+    }
+}
+
 $dbConfig = require __DIR__ . '/../config/database.php';
 
 $mysqli = new mysqli(

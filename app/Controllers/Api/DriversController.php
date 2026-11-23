@@ -37,6 +37,58 @@ class DriversController
         Response::json(['data' => $driver]);
     }
 
+    /**
+     * @param array<string, mixed> $authUser
+     */
+    public function profile(array $authUser): void
+    {
+        $role = (string) ($authUser['role'] ?? '');
+        $userId = (int) ($authUser['id'] ?? 0);
+
+        if ($userId <= 0) {
+            Response::json(['error' => 'Unauthorized'], 401);
+            return;
+        }
+
+        $canViewAny = in_array($role, ['admin', 'manager', 'cao'], true);
+        $isDriver = $role === 'driver';
+
+        if (!$canViewAny && !$isDriver) {
+            Response::json(['error' => 'Forbidden'], 403);
+            return;
+        }
+
+        $targetDriverId = $userId;
+
+        if ($canViewAny) {
+            if (isset($_GET['id']) && (int) $_GET['id'] > 0) {
+                $targetDriverId = (int) $_GET['id'];
+            } else {
+                if ($this->driverRepository->isDriver($userId)) {
+                    $targetDriverId = $userId;
+                } else {
+                    $activeDrivers = $this->driverRepository->activeDriversForScheduling();
+                    if (!empty($activeDrivers)) {
+                        $targetDriverId = (int) $activeDrivers[0]['id'];
+                    }
+                }
+            }
+        }
+
+        $profileData = $this->driverRepository->getProfileWithAnalytics($targetDriverId);
+
+        if (!$profileData) {
+            Response::json(['error' => 'Driver profile not found'], 404);
+            return;
+        }
+
+        if ($canViewAny) {
+            $profileData['driver_options'] = $this->driverRepository->options();
+        }
+
+        Response::json(['data' => $profileData]);
+    }
+
     public function store(): void
     {
         $input = $this->readJsonInput();

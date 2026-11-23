@@ -26,7 +26,7 @@ class TravelRequestRepository
             $sql .= ' WHERE r.assigned_driver_id = :user_id';
         }
 
-        $sql .= ' ORDER BY CASE WHEN r.status = "pending" THEN 0 ELSE 1 END ASC, r.start_at ASC, r.created_at ASC';
+        $sql .= ' ORDER BY CASE WHEN DATE(r.start_at) < CURRENT_DATE() THEN 1 ELSE 0 END ASC, r.start_at ASC, r.created_at ASC';
 
         $statement = $this->db->prepare($sql);
 
@@ -37,6 +37,27 @@ class TravelRequestRepository
         $statement->execute();
 
         return $this->attachPassengerNames($statement->fetchAll());
+    }
+
+    public function countPendingForRole(string $role, int $userId): int
+    {
+        $sql = "SELECT COUNT(*) FROM reservations r WHERE r.status = 'pending'";
+
+        if ($role === 'requester') {
+            $sql .= ' AND r.requester_id = :user_id';
+        } elseif ($role === 'driver') {
+            $sql .= ' AND r.assigned_driver_id = :user_id';
+        }
+
+        $statement = $this->db->prepare($sql);
+
+        if ($role === 'requester' || $role === 'driver') {
+            $statement->bindValue(':user_id', $userId, PDO::PARAM_INT);
+        }
+
+        $statement->execute();
+
+        return (int) $statement->fetchColumn();
     }
 
     /**
@@ -259,18 +280,28 @@ class TravelRequestRepository
     public function driverSchedules(string $startDate, string $endDate, ?int $driverId = null): array
     {
         $sql = 'SELECT r.id, r.reservation_no, r.status, r.start_at, r.end_at, r.purpose, r.destination,
-                       r.passengers, r.remarks,
+                       r.passengers,
+                       COALESCE(tl.incident_report, r.remarks) AS remarks,
+                       r.actual_start_at,
+                       tl.check_out_at,
+                       tl.check_in_at,
+                       tl.start_odometer_km,
+                       tl.end_odometer_km,
+                       tl.distance_km,
+                       tl.fuel_used_liters,
                        r.assigned_driver_id,
                        CONCAT(d.first_name, " ", d.last_name) AS driver_name,
                        r.pickup_location_id, pl.name AS pickup_location_name,
                        r.vehicle_id, v.vehicle_code, CONCAT(v.make, " ", v.model) AS vehicle_name,
+                       v.service_type,
                        CONCAT(req.first_name, " ", req.last_name) AS requester_name
                 FROM reservations r
                 INNER JOIN vehicles v ON v.id = r.vehicle_id
                 INNER JOIN users req ON req.id = r.requester_id
                 LEFT JOIN users d ON d.id = r.assigned_driver_id
                 LEFT JOIN locations pl ON pl.id = r.pickup_location_id
-                WHERE r.status = "approved"
+                LEFT JOIN trip_logs tl ON tl.reservation_id = r.id
+                WHERE r.status IN ("approved", "active")
                   AND DATE(r.start_at) <= :end_date
                   AND DATE(r.end_at) >= :start_date';
 
@@ -279,7 +310,8 @@ class TravelRequestRepository
         }
 
         $sql .= '
-                ORDER BY r.start_at ASC';
+                ORDER BY CASE WHEN r.status = "approved" THEN 0 ELSE 1 END ASC,
+                         r.start_at ASC';
 
         $statement = $this->db->prepare($sql);
         $statement->bindValue(':start_date', $startDate);
@@ -289,7 +321,8 @@ class TravelRequestRepository
         }
         $statement->execute();
 
-        return $statement->fetchAll();
+        $rows = $statement->fetchAll();
+        return $this->attachPassengerNames($rows);
     }
 
     public function startTravel(
@@ -439,6 +472,24 @@ class TravelRequestRepository
         return $statement->rowCount() > 0;
     }
 
+    public function updateScheduleWindow(int $id, string $startAt, string $endAt): bool
+    {
+        $statement = $this->db->prepare(
+            'UPDATE reservations
+             SET start_at = :start_at,
+                 end_at = :end_at,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = :id
+               AND status IN ("pending", "approved")'
+        );
+        $statement->bindValue(':id', $id, PDO::PARAM_INT);
+        $statement->bindValue(':start_at', $startAt);
+        $statement->bindValue(':end_at', $endAt);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
+    }
+
     public function hasConflictForApprovedActive(int $vehicleId, string $startAt, string $endAt, ?int $excludeId = null): bool
     {
         $sql = 'SELECT COUNT(*)
@@ -499,7 +550,9 @@ class TravelRequestRepository
     public function approvedCalendarEntries(): array
     {
         $sql = 'SELECT r.id, r.reservation_no, r.start_at, r.end_at, r.purpose, r.destination,
+                       r.passengers, r.status,
                        v.vehicle_code, CONCAT(v.make, " ", v.model) AS vehicle_name,
+                       v.service_type,
                        CONCAT(req.first_name, " ", req.last_name) AS requester_name,
                        CONCAT(dr.first_name, " ", dr.last_name) AS driver_name,
                        pl.name AS pickup_location_name, dl.name AS dropoff_location_name
@@ -509,13 +562,13 @@ class TravelRequestRepository
                 LEFT JOIN users dr ON dr.id = r.assigned_driver_id
                 LEFT JOIN locations pl ON pl.id = r.pickup_location_id
                 LEFT JOIN locations dl ON dl.id = r.dropoff_location_id
-                WHERE r.status = "approved"
+                WHERE r.status IN ("approved", "active", "completed")
                 ORDER BY r.start_at ASC';
 
         $statement = $this->db->prepare($sql);
         $statement->execute();
 
-        return $statement->fetchAll();
+        return $this->attachPassengerNames($statement->fetchAll());
     }
 
     /**
@@ -580,8 +633,11 @@ class TravelRequestRepository
     {
         return 'SELECT r.id, r.reservation_no, r.vehicle_id, v.vehicle_code, v.plate_no,
                        CONCAT(v.make, " ", v.model) AS vehicle_name,
+                       v.service_type,
                        r.requester_id, CONCAT(req.first_name, " ", req.last_name) AS requester_name,
                        req.phone AS requester_phone,
+                       req.unit_id AS requester_unit_id,
+                       u.name AS requester_unit_name,
                        r.approver_id, CONCAT(app.first_name, " ", app.last_name) AS approver_name,
                        r.assigned_driver_id, CONCAT(dr.first_name, " ", dr.last_name) AS driver_name,
                        dr.phone AS driver_phone,
@@ -594,6 +650,7 @@ class TravelRequestRepository
                 FROM reservations r
                 INNER JOIN vehicles v ON v.id = r.vehicle_id
                 INNER JOIN users req ON req.id = r.requester_id
+                LEFT JOIN units u ON u.id = req.unit_id
                 LEFT JOIN users app ON app.id = r.approver_id
                 LEFT JOIN users dr ON dr.id = r.assigned_driver_id
                 LEFT JOIN locations pl ON pl.id = r.pickup_location_id

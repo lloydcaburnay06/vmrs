@@ -264,88 +264,165 @@ function FuelLogsPage({ currentUser }: { currentUser: AuthUser }) {
         maxWidthClass="max-w-4xl"
         onClose={resetForm}
         open={showForm && canManage}
+        subtitle={editingId ? 'Modify fuel consumption entry, gas station receipt, and meter readings.' : 'Log a new fuel refill transaction and track vehicle fuel efficiency.'}
         title={editingId ? `Edit Fuel Log #${editingId}` : 'Create Fuel Log'}
       >
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={submitForm}>
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, vehicle_id: event.target.value }))}
-            required
-            value={form.vehicle_id}
-          >
-            <option value="">Select vehicle</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.vehicle_code} - {vehicle.make} {vehicle.model}
-              </option>
-            ))}
-          </select>
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Fueled At
-            <input
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-              onChange={(event) => setForm((prev) => ({ ...prev, fueled_at: event.target.value }))}
-              required
-              type="datetime-local"
-              value={form.fueled_at}
-            />
-          </label>
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, liters: event.target.value }))}
-            placeholder="Liters"
-            required
-            step="0.01"
-            type="number"
-            value={form.liters}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, unit_price: event.target.value }))}
-            placeholder="Unit price"
-            step="0.01"
-            type="number"
-            value={form.unit_price}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, total_cost: event.target.value }))}
-            placeholder="Total cost"
-            step="0.01"
-            type="number"
-            value={form.total_cost}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))}
-            placeholder="Odometer km"
-            step="0.01"
-            type="number"
-            value={form.odometer_km}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-2"
-            onChange={(event) => setForm((prev) => ({ ...prev, fuel_station: event.target.value }))}
-            placeholder="Fuel station"
-            value={form.fuel_station}
-          />
-          <textarea
-            className="min-h-28 rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-2"
-            onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
-            placeholder="Notes"
-            value={form.notes}
-          />
-          <div className="md:col-span-2">
+        <form className="space-y-6" onSubmit={submitForm}>
+          {/* Section 1: Vehicle & Transaction Info */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">1</span>
+              Vehicle & Transaction Details
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vehicle <span className="text-rose-500">*</span></span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, vehicle_id: event.target.value }))}
+                  required
+                  value={form.vehicle_id}
+                >
+                  <option value="">Select vehicle</option>
+                  {vehicles.map((vehicle) => (
+                    <option key={vehicle.id} value={vehicle.id}>
+                      {vehicle.vehicle_code} - {vehicle.make} {vehicle.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Refueled Date / Time <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, fueled_at: event.target.value }))}
+                  required
+                  type="datetime-local"
+                  value={form.fueled_at}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Fuel Station / Vendor</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, fuel_station: event.target.value }))}
+                  placeholder="e.g. Petron, Shell, Caltex"
+                  value={form.fuel_station}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 2: Fuel Volume & Financials */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">2</span>
+              Volume, Pricing & Odometer
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-4">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Liters Refueled <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, liters: event.target.value }))}
+                  placeholder="e.g. 45.00"
+                  required
+                  step="0.01"
+                  type="number"
+                  value={form.liters}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Unit Price per Liter (PHP)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, unit_price: event.target.value }))}
+                  placeholder="e.g. 62.50"
+                  step="0.01"
+                  type="number"
+                  value={form.unit_price}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Total Amount (PHP)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, total_cost: event.target.value }))}
+                  placeholder="e.g. 2812.50"
+                  step="0.01"
+                  type="number"
+                  value={form.total_cost}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Odometer at Refill (km)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))}
+                  placeholder="e.g. 48520"
+                  step="0.01"
+                  type="number"
+                  value={form.odometer_km}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 3: Notes */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">3</span>
+              Receipt Details & Remarks
+            </h4>
+            <div className="mt-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Receipt Number / Notes</span>
+                <textarea
+                  className="min-h-24 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
+                  placeholder="Official Receipt (OR) number, cashier name, or transaction remarks."
+                  value={form.notes}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
             <button
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
               disabled={saving}
               type="submit"
             >
-              {saving ? 'Saving...' : editingId ? 'Update Log' : 'Create Log'}
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Log'
+              ) : (
+                'Create Log'
+              )}
             </button>
           </div>
         </form>

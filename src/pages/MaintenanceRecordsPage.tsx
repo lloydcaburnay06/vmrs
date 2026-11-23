@@ -27,6 +27,7 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
     odometer_km: '',
     cost: '',
     next_service_date: '',
+    next_service_odometer_km: '',
     status: 'open' as MaintenanceRecordItem['status'],
   })
   const canAccess = currentUser.role === 'admin' || currentUser.role === 'manager' || currentUser.role === 'cao'
@@ -129,6 +130,7 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
       odometer_km: '',
       cost: '',
       next_service_date: '',
+      next_service_odometer_km: '',
       status: 'open',
     })
   }
@@ -147,6 +149,7 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
       odometer_km: form.odometer_km.trim() === '' ? null : Number(form.odometer_km),
       cost: form.cost.trim() === '' ? null : Number(form.cost),
       next_service_date: form.next_service_date.trim() === '' ? null : form.next_service_date,
+      next_service_odometer_km: form.next_service_odometer_km.trim() === '' ? null : Number(form.next_service_odometer_km),
       status: form.status,
     }
 
@@ -204,6 +207,7 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
         odometer_km: record.odometer_km ?? '',
         cost: record.cost ?? '',
         next_service_date: record.next_service_date ?? '',
+        next_service_odometer_km: record.next_service_odometer_km ? String(record.next_service_odometer_km) : '',
         status: record.status,
       })
     } catch {
@@ -266,99 +270,199 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
         maxWidthClass="max-w-4xl"
         onClose={resetForm}
         open={showForm && canManage}
+        subtitle={editingId ? 'Update service logs, vendor invoices, or upcoming preventive schedules.' : 'Record service, routine inspection, or repair details for a hospital vehicle.'}
         title={editingId ? `Edit Maintenance #${editingId}` : 'Create Maintenance Record'}
       >
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={submitForm}>
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, vehicle_id: event.target.value }))}
-            required
-            value={form.vehicle_id}
-          >
-            <option value="">Select vehicle</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.vehicle_code} - {vehicle.make} {vehicle.model}
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, maintenance_type: event.target.value as MaintenanceRecordItem['maintenance_type'] }))}
-            value={form.maintenance_type}
-          >
-            <option value="preventive">preventive</option>
-            <option value="corrective">corrective</option>
-            <option value="inspection">inspection</option>
-            <option value="emergency">emergency</option>
-          </select>
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Service Date
-            <input
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-              onChange={(event) => setForm((prev) => ({ ...prev, service_date: event.target.value }))}
-              required
-              type="date"
-              value={form.service_date}
-            />
-          </label>
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as MaintenanceRecordItem['status'] }))}
-            value={form.status}
-          >
-            <option value="open">open</option>
-            <option value="in_progress">in_progress</option>
-            <option value="completed">completed</option>
-            <option value="cancelled">cancelled</option>
-          </select>
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, vendor: event.target.value }))}
-            placeholder="Vendor / service provider"
-            value={form.vendor}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))}
-            placeholder="Odometer km"
-            step="0.01"
-            type="number"
-            value={form.odometer_km}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            min={0}
-            onChange={(event) => setForm((prev) => ({ ...prev, cost: event.target.value }))}
-            placeholder="Cost"
-            step="0.01"
-            type="number"
-            value={form.cost}
-          />
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Next Service Date
-            <input
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-              onChange={(event) => setForm((prev) => ({ ...prev, next_service_date: event.target.value }))}
-              type="date"
-              value={form.next_service_date}
-            />
-          </label>
-          <textarea
-            className="min-h-28 rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-2"
-            onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
-            placeholder="Description of maintenance work"
-            required
-            value={form.description}
-          />
-          <div className="md:col-span-2">
+        <form className="space-y-6" onSubmit={submitForm}>
+          {/* Section 1: Service Classification */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">1</span>
+              Service Classification & Status
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vehicle <span className="text-rose-500">*</span></span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, vehicle_id: event.target.value }))}
+                  required
+                  value={form.vehicle_id}
+                >
+                  <option value="">Select vehicle</option>
+                  {vehicles.map((vehicle) => (
+                    <option key={vehicle.id} value={vehicle.id}>
+                      {vehicle.vehicle_code} - {vehicle.make} {vehicle.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Maintenance Type</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, maintenance_type: event.target.value as MaintenanceRecordItem['maintenance_type'] }))}
+                  value={form.maintenance_type}
+                >
+                  <option value="preventive">preventive</option>
+                  <option value="corrective">corrective</option>
+                  <option value="inspection">inspection</option>
+                  <option value="emergency">emergency</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Service Date <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, service_date: event.target.value }))}
+                  required
+                  type="date"
+                  value={form.service_date}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Status</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as MaintenanceRecordItem['status'] }))}
+                  value={form.status}
+                >
+                  <option value="open">open</option>
+                  <option value="in_progress">in_progress</option>
+                  <option value="completed">completed</option>
+                  <option value="cancelled">cancelled</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {/* Section 2: Vendor, Cost & Metering */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">2</span>
+              Vendor, Cost & Metering
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vendor / Service Provider</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, vendor: event.target.value }))}
+                  placeholder="e.g. Toyota Service Center"
+                  value={form.vendor}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Odometer Reading (km)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))}
+                  placeholder="e.g. 50000"
+                  step="0.01"
+                  type="number"
+                  value={form.odometer_km}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Total Cost (PHP)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, cost: event.target.value }))}
+                  placeholder="e.g. 8500"
+                  step="0.01"
+                  type="number"
+                  value={form.cost}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 3: Next Preventive Service Targets */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">3</span>
+              Next Service Targets (Preventive)
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Next Service Date</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, next_service_date: event.target.value }))}
+                  type="date"
+                  value={form.next_service_date}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Next Service Odometer (km)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  min={0}
+                  onChange={(event) => setForm((prev) => ({ ...prev, next_service_odometer_km: event.target.value }))}
+                  placeholder="e.g. 55000"
+                  step="0.01"
+                  type="number"
+                  value={form.next_service_odometer_km}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 4: Description of Work */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">4</span>
+              Work Performed / Notes
+            </h4>
+            <div className="mt-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Description of Work <span className="text-rose-500">*</span></span>
+                <textarea
+                  className="min-h-28 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
+                  placeholder="Detailed breakdown of parts replaced, oil change grade, repairs conducted, etc."
+                  required
+                  value={form.description}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
             <button
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
               disabled={saving}
               type="submit"
             >
-              {saving ? 'Saving...' : editingId ? 'Update Record' : 'Create Record'}
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Record'
+              ) : (
+                'Create Record'
+              )}
             </button>
           </div>
         </form>
@@ -503,7 +607,17 @@ function MaintenanceRecordsPage({ currentUser }: { currentUser: AuthUser }) {
                         <p>{item.maintenance_type}</p>
                         <p className="mt-1 text-xs text-slate-500 line-clamp-2">{item.description}</p>
                       </td>
-                      <td className="px-4 py-3 text-slate-700">{formatDate(item.service_date)}</td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <p className="font-medium">{formatDate(item.service_date)}</p>
+                        {item.next_service_date || item.next_service_odometer_km ? (
+                          <div className="mt-1 space-y-0.5 text-xs text-slate-500">
+                            {item.next_service_date && <p>Next: {formatDate(item.next_service_date)}</p>}
+                            {item.next_service_odometer_km && (
+                              <p>Next odo: {Number(item.next_service_odometer_km).toLocaleString()} km</p>
+                            )}
+                          </div>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-3 text-slate-700">{item.vendor ?? '-'}</td>
                       <td className="px-4 py-3 text-slate-700">{item.cost ?? '-'}</td>
                       <td className="px-4 py-3">

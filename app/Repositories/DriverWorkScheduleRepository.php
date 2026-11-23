@@ -159,6 +159,28 @@ class DriverWorkScheduleRepository
         return $statement->fetchAll();
     }
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function availableDriversForDate(string $workDate): array
+    {
+        $sql = "SELECT DISTINCT dws.driver_id, CONCAT(u.first_name, ' ', u.last_name) AS driver_name
+                FROM driver_work_schedules dws
+                INNER JOIN users u ON u.id = dws.driver_id
+                INNER JOIN roles r ON r.id = u.role_id AND r.name = 'driver'
+                WHERE dws.work_date = :work_date
+                  AND dws.status = 'scheduled'
+                  AND dws.shift_type IN ('regular', 'overtime')
+                  AND u.status = 'active'
+                ORDER BY u.first_name ASC, u.last_name ASC";
+
+        $statement = $this->db->prepare($sql);
+        $statement->bindValue(':work_date', $workDate);
+        $statement->execute();
+
+        return $statement->fetchAll();
+    }
+
     public function existsForDriverDate(int $driverId, string $workDate): bool
     {
         $statement = $this->db->prepare(

@@ -36,7 +36,176 @@ body {
 
   .chip {
     @apply rounded-full px-3 py-1 text-xs font-semibold;
-    background-color: #d8f3f0;
+    background-color: var(--surface-soft);
     color: var(--primary-strong);
   }
 }
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-modal-in {
+  animation: modalFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-backdrop-in {
+  animation: backdropFadeIn 0.2s ease-out forwards;
+}
+
+/* Custom smooth scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  /* Completely remove the main application tree from the print layout */
+  #root {
+    display: none !important;
+  }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Portal container for trip ticket */
+  #trip-ticket-modal-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+  }
+
+  #trip-ticket-modal-portal > div {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+  }
+
+  /* Hide print buttons and browser chrome */
+  .print\:hidden,
+  #print-trip-ticket-iframe {
+    display: none !important;
+  }
+
+  #printable-trip-ticket {
+    display: block !important;
+    position: relative !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 16mm !important;
+    padding-left: 10mm !important;
+    padding-right: 10mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11px !important;
+    line-height: 1.25 !important;
+    box-sizing: border-box !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  #printable-trip-ticket-content {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+
+  #printable-trip-ticket-footer {
+    position: fixed !important;
+    bottom: 5mm !important;
+    left: 10mm !important;
+    right: 10mm !important;
+    width: calc(100% - 20mm) !important;
+    padding-top: 4px !important;
+    border-top: 1px solid #000000 !important;
+    background: #ffffff !important;
+    font-family: "Courier New", Courier, monospace !important;
+    font-weight: 600 !important;
+    font-size: 10px !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    box-sizing: border-box !important;
+    z-index: 9999 !important;
+  }
+
+  #printable-trip-ticket,
+  #printable-trip-ticket * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-trip-ticket img {
+    max-width: 100% !important;
+    height: auto !important;
+    display: block !important;
+    margin-top: 0 !important;
+    margin-bottom: 6px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    padding-top: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+
+

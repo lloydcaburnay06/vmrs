@@ -4,14 +4,18 @@ import FormModal from '../components/FormModal'
 import Pagination from '../components/Pagination'
 import PasswordField from '../components/PasswordField'
 import { apiBasePrefix } from '../config'
-import type { AuthUser, ManagedUser, RoleOption, UserStatus } from '../types'
+import type { AuthUser, ManagedUser, RoleOption, UnitItem, UserStatus } from '../types'
 
 function UsersPage({ currentUser }: { currentUser: AuthUser }) {
   const [users, setUsers] = useState<ManagedUser[]>([])
   const [roles, setRoles] = useState<RoleOption[]>([])
+  const [units, setUnits] = useState<UnitItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [searchFilter, setSearchFilter] = useState('')
+  const [roleFilter, setRoleFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | UserStatus>('all')
   const [currentPage, setCurrentPage] = useState(1)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -22,7 +26,9 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
     last_name: '',
     email: '',
     phone: '',
-    status: 'active',
+    unit_id: '',
+    other_unit: '',
+    status: 'active' as UserStatus,
     password: '',
   })
 
@@ -31,9 +37,10 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
     setError('')
 
     try {
-      const [usersResponse, rolesResponse] = await Promise.all([
+      const [usersResponse, rolesResponse, unitsResponse] = await Promise.all([
         fetch(`${apiBasePrefix}/api/users`),
         fetch(`${apiBasePrefix}/api/roles`),
+        fetch(`${apiBasePrefix}/api/units`),
       ])
 
       if (!usersResponse.ok || !rolesResponse.ok) {
@@ -49,9 +56,13 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
 
       const usersPayload = (await usersResponse.json()) as { data: ManagedUser[] }
       const rolesPayload = (await rolesResponse.json()) as { data: RoleOption[] }
+      const unitsPayload = unitsResponse.ok
+        ? ((await unitsResponse.json()) as { data: UnitItem[] })
+        : { data: [] }
 
       setUsers(usersPayload.data)
       setRoles(rolesPayload.data)
+      setUnits(unitsPayload.data ?? [])
     } catch {
       setError('Unable to connect to user management endpoints.')
     } finally {
@@ -65,13 +76,41 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [users])
+  }, [roleFilter, searchFilter, statusFilter, users])
 
   const pageSize = 10
+  const filteredUsers = useMemo(() => {
+    const needle = searchFilter.trim().toLowerCase()
+
+    return users.filter((user) => {
+      if (roleFilter !== 'all' && String(user.role_id) !== roleFilter) {
+        return false
+      }
+
+      if (statusFilter !== 'all' && user.status !== statusFilter) {
+        return false
+      }
+
+      if (needle === '') {
+        return true
+      }
+
+      return [
+        user.first_name,
+        user.last_name,
+        user.email,
+        user.employee_no ?? '',
+        user.phone ?? '',
+        user.role_name,
+        user.unit_name ?? '',
+      ].some((value) => value.toLowerCase().includes(needle))
+    })
+  }, [roleFilter, searchFilter, statusFilter, users])
+
   const pagedUsers = useMemo(() => {
     const start = (currentPage - 1) * pageSize
-    return users.slice(start, start + pageSize)
-  }, [currentPage, users])
+    return filteredUsers.slice(start, start + pageSize)
+  }, [currentPage, filteredUsers])
 
   const resetForm = () => {
     setShowForm(false)
@@ -83,6 +122,8 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
       last_name: '',
       email: '',
       phone: '',
+      unit_id: '',
+      other_unit: '',
       status: 'active',
       password: '',
     })
@@ -100,6 +141,8 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
       last_name: form.last_name.trim(),
       email: form.email.trim(),
       phone: form.phone.trim(),
+      unit_id: form.unit_id && form.unit_id !== 'other' ? Number(form.unit_id) : null,
+      other_unit: form.unit_id === 'other' ? form.other_unit.trim() : '',
       status: form.status,
       password: form.password,
     }
@@ -156,6 +199,8 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
         last_name: user.last_name,
         email: user.email,
         phone: user.phone ?? '',
+        unit_id: user.unit_id ? String(user.unit_id) : '',
+        other_unit: '',
         status: user.status,
         password: '',
       })
@@ -195,80 +240,195 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
 
   return (
     <div className="space-y-5">
-      <FormModal onClose={resetForm} open={showForm} title={editingId ? `Edit User #${editingId}` : 'Create User'}>
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={submitForm}>
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, first_name: event.target.value }))}
-            placeholder="First name"
-            required
-            value={form.first_name}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, last_name: event.target.value }))}
-            placeholder="Last name"
-            required
-            value={form.last_name}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, email: event.target.value }))}
-            placeholder="Email"
-            required
-            type="email"
-            value={form.email}
-          />
-          <PasswordField
-            inputClassName="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            minLength={editingId ? 0 : 8}
-            onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
-            placeholder={editingId ? 'New password (optional)' : 'Password (min 8 chars)'}
-            required={!editingId}
-            value={form.password}
-          />
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, role_id: event.target.value }))}
-            required
-            value={form.role_id}
-          >
-            <option value="">Select role</option>
-            {roles.map((role) => (
-              <option key={role.id} value={role.id}>
-                {role.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as UserStatus }))}
-            value={form.status}
-          >
-            <option value="pending">pending</option>
-            <option value="active">active</option>
-            <option value="inactive">inactive</option>
-            <option value="suspended">suspended</option>
-          </select>
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, employee_no: event.target.value }))}
-            placeholder="Employee no (optional)"
-            value={form.employee_no}
-          />
-          <input
-            className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setForm((prev) => ({ ...prev, phone: event.target.value }))}
-            placeholder="Phone (optional)"
-            value={form.phone}
-          />
-          <div className="md:col-span-2">
+      <FormModal
+        maxWidthClass="max-w-4xl"
+        onClose={resetForm}
+        open={showForm}
+        subtitle={editingId ? 'Modify user credentials, role permissions, and hospital department assignment.' : 'Create a new hospital employee or administrator account.'}
+        title={editingId ? `Edit User #${editingId}` : 'Create User'}
+      >
+        <form className="space-y-6" onSubmit={submitForm}>
+          {/* Section 1: User Identity & Contact */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">1</span>
+              User Identity & Contact Information
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>First Name <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, first_name: event.target.value }))}
+                  placeholder="e.g. Juan"
+                  required
+                  value={form.first_name}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Last Name <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, last_name: event.target.value }))}
+                  placeholder="e.g. Dela Cruz"
+                  required
+                  value={form.last_name}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Email Address <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, email: event.target.value }))}
+                  placeholder="user@hospital.gov.ph"
+                  required
+                  type="email"
+                  value={form.email}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Phone Number (Optional)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, phone: event.target.value }))}
+                  placeholder="e.g. 0917-123-4567"
+                  value={form.phone}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Employee ID Number (Optional)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, employee_no: event.target.value }))}
+                  placeholder="e.g. EMP-2024-001"
+                  value={form.employee_no}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>{editingId ? 'Change Password (leave blank to keep current)' : 'Account Password'} {!editingId ? <span className="text-rose-500">*</span> : null}</span>
+                <PasswordField
+                  inputClassName="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  minLength={editingId ? 0 : 8}
+                  onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
+                  placeholder={editingId ? 'Leave blank to preserve password' : 'Minimum 8 characters'}
+                  required={!editingId}
+                  value={form.password}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 2: Role & Status */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">2</span>
+              System Role & Account Status
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>System Role <span className="text-rose-500">*</span></span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, role_id: event.target.value }))}
+                  required
+                  value={form.role_id}
+                >
+                  <option value="">Select system role</option>
+                  {roles.map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Account Status</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as UserStatus }))}
+                  value={form.status}
+                >
+                  <option value="pending">pending</option>
+                  <option value="active">active</option>
+                  <option value="inactive">inactive</option>
+                  <option value="suspended">suspended</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {/* Section 3: Hospital Department / Unit */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">3</span>
+              Hospital Department / Unit Assignment
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Assigned Unit / Office</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, unit_id: event.target.value }))}
+                  value={form.unit_id}
+                >
+                  <option value="">Select unit / office (optional)</option>
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.name}
+                    </option>
+                  ))}
+                  <option value="other">Other (Specify new unit)</option>
+                </select>
+              </label>
+
+              {form.unit_id === 'other' && (
+                <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 animate-in fade-in duration-150">
+                  <span>Custom Unit Name <span className="text-rose-500">*</span></span>
+                  <input
+                    className="rounded-xl border border-teal-300 bg-teal-50/40 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-teal-400 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                    onChange={(event) => setForm((prev) => ({ ...prev, other_unit: event.target.value }))}
+                    placeholder="Type new hospital unit name"
+                    required
+                    value={form.other_unit}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
             <button
-              className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
               disabled={saving}
               type="submit"
             >
-              {saving ? 'Saving...' : editingId ? 'Update User' : 'Create User'}
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update User'
+              ) : (
+                'Create User'
+              )}
             </button>
           </div>
         </form>
@@ -291,6 +451,8 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
                   last_name: '',
                   email: '',
                   phone: '',
+                  unit_id: '',
+                  other_unit: '',
                   status: 'active',
                   password: '',
                 })
@@ -310,6 +472,51 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
           </div>
         </div>
 
+        <div className="grid grid-cols-1 gap-2 border-b border-teal-100 px-4 py-3 md:grid-cols-3">
+          <input
+            className="rounded-xl border border-teal-200 px-3 py-2 text-xs outline-none ring-teal-400 focus:ring"
+            onChange={(event) => setSearchFilter(event.target.value)}
+            placeholder="Search name, email, employee no, unit"
+            value={searchFilter}
+          />
+          <select
+            className="rounded-xl border border-teal-200 px-3 py-2 text-xs outline-none ring-teal-400 focus:ring"
+            onChange={(event) => setRoleFilter(event.target.value)}
+            value={roleFilter}
+          >
+            <option value="all">All roles</option>
+            {roles.map((role) => (
+              <option key={role.id} value={role.id}>
+                {role.name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="rounded-xl border border-teal-200 px-3 py-2 text-xs outline-none ring-teal-400 focus:ring"
+            onChange={(event) => setStatusFilter(event.target.value as 'all' | UserStatus)}
+            value={statusFilter}
+          >
+            <option value="all">All statuses</option>
+            <option value="pending">pending</option>
+            <option value="active">active</option>
+            <option value="inactive">inactive</option>
+            <option value="suspended">suspended</option>
+          </select>
+          <div className="md:col-span-3">
+            <button
+              className="rounded-xl border border-teal-200 px-3 py-2 text-xs font-medium text-teal-800 transition hover:bg-teal-50"
+              onClick={() => {
+                setSearchFilter('')
+                setRoleFilter('all')
+                setStatusFilter('all')
+              }}
+              type="button"
+            >
+              Clear Filters
+            </button>
+          </div>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-teal-50 text-xs uppercase tracking-wide text-slate-600">
@@ -317,6 +524,7 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Email</th>
                 <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3">Unit / Office</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
@@ -324,16 +532,16 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
             <tbody>
               {loading ? (
                 <tr>
-                  <td className="px-4 py-6 text-slate-500" colSpan={5}>
+                  <td className="px-4 py-6 text-slate-500" colSpan={6}>
                     Loading users...
                   </td>
                 </tr>
               ) : null}
 
-              {!loading && users.length === 0 ? (
+              {!loading && filteredUsers.length === 0 ? (
                 <tr>
-                  <td className="px-4 py-6 text-slate-500" colSpan={5}>
-                    No users found.
+                  <td className="px-4 py-6 text-slate-500" colSpan={6}>
+                    No users found for current filters.
                   </td>
                 </tr>
               ) : null}
@@ -346,6 +554,15 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
                       </td>
                       <td className="px-4 py-3 text-slate-700">{managedUser.email}</td>
                       <td className="px-4 py-3 text-slate-700">{managedUser.role_name}</td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {managedUser.unit_name ? (
+                          <span className="inline-flex items-center rounded-lg bg-teal-50 border border-teal-200/80 px-2.5 py-1 text-xs font-medium text-teal-900">
+                            {managedUser.unit_name}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">Unassigned</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <span className="rounded-full bg-teal-100 px-2.5 py-1 text-xs font-semibold text-teal-900">
                           {managedUser.status}
@@ -381,7 +598,7 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
             currentPage={currentPage}
             onPageChange={setCurrentPage}
             pageSize={pageSize}
-            totalItems={users.length}
+            totalItems={filteredUsers.length}
           />
         ) : null}
       </article>
@@ -389,6 +606,4 @@ function UsersPage({ currentUser }: { currentUser: AuthUser }) {
   )
 }
 
-
 export default UsersPage
-

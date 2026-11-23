@@ -17,6 +17,7 @@ class MaintenanceRecord
         public readonly ?float $odometerKm,
         public readonly ?float $cost,
         public readonly ?string $nextServiceDate,
+        public readonly ?float $nextServiceOdometerKm,
         public readonly string $status,
         public readonly string $createdAt,
         public readonly string $updatedAt,
@@ -36,6 +37,7 @@ class MaintenanceRecord
             isset($row['odometer_km']) ? (float) $row['odometer_km'] : null,
             isset($row['cost']) ? (float) $row['cost'] : null,
             $row['next_service_date'] ?? null,
+            isset($row['next_service_odometer_km']) ? (float) $row['next_service_odometer_km'] : null,
             (string) $row['status'],
             (string) $row['created_at'],
             (string) $row['updated_at']

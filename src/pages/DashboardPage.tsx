@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiBasePrefix } from '../config'
 import type { DashboardSummary } from '../types'
 import { formatDate, formatDateTime } from '../utils/dateTime'
@@ -35,6 +36,16 @@ const formatDays = (value: number | null) => {
     return 'Due today'
   }
   return `${value} day(s) left`
+}
+
+const formatKm = (value: number | null) => {
+  if (value === null) {
+    return 'n/a'
+  }
+  if (value <= 0) {
+    return `${Math.abs(value).toLocaleString()} km exceeded`
+  }
+  return `${value.toLocaleString()} km left`
 }
 
 function DashboardPage() {
@@ -402,9 +413,13 @@ function DashboardPage() {
             {(summary?.urgent_items.vehicle_documents ?? []).length > 0 ? (
               summary?.urgent_items.vehicle_documents.map((item) => (
                 <div className="rounded-xl border border-amber-100 bg-amber-50/50 p-3" key={item.id}>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {item.vehicle_code} <span className="font-normal text-slate-600">{item.vehicle_name}</span>
-                  </p>
+                  <Link
+                    className="text-sm font-semibold text-teal-800 transition hover:text-teal-950 hover:underline"
+                    title={`View ${item.vehicle_code} profile`}
+                    to={`/vehicle-profile?id=${item.id}`}
+                  >
+                    {item.vehicle_code} <span className="font-normal text-slate-600">({item.vehicle_name})</span>
+                  </Link>
                   <p className="mt-1 text-xs text-slate-600">
                     Registration: {item.registration_expiry ? formatDate(item.registration_expiry) : 'n/a'} ({formatDays(item.days_to_registration)})
                   </p>
@@ -441,24 +456,112 @@ function DashboardPage() {
 
         <article className="rounded-2xl border border-sky-100 bg-white">
           <div className="border-b border-sky-100 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Maintenance Due</h3>
-            <p className="mt-1 text-xs text-slate-500">Upcoming service schedules within 30 days</p>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">Preventive Maintenance Due</h3>
+              <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                Whichever First
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Upcoming service schedules within 30 days or below 500 km odo until service (whichever comes first)
+            </p>
           </div>
           <div className="space-y-3 px-4 py-4">
             {(summary?.urgent_items.maintenance_due ?? []).length > 0 ? (
               summary?.urgent_items.maintenance_due.map((item) => (
-                <div className="rounded-xl border border-sky-100 bg-sky-50/50 p-3" key={item.id}>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {item.vehicle_code} <span className="font-normal text-slate-600">{item.vehicle_name}</span>
-                  </p>
-                  <p className="mt-1 text-xs text-slate-600">Next service: {formatDate(item.next_service_date)}</p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {formatDays(item.days_remaining)} · {formatLabel(item.status)}
-                  </p>
+                <div
+                  className={`rounded-xl border p-3.5 transition ${
+                    item.is_overdue
+                      ? 'border-rose-200 bg-rose-50/60'
+                      : 'border-sky-100 bg-sky-50/50'
+                  }`}
+                  key={item.id}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <Link
+                        className="text-sm font-semibold text-teal-800 transition hover:text-teal-950 hover:underline"
+                        title={`View ${item.vehicle_code} profile`}
+                        to={`/vehicle-profile?id=${item.vehicle_id}`}
+                      >
+                        {item.vehicle_code}{' '}
+                        <span className="font-normal text-slate-600">({item.vehicle_name})</span>
+                      </Link>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Current Odo: <span className="font-medium text-slate-700">{Number(item.current_odometer_km).toLocaleString()} km</span>
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        item.is_overdue
+                          ? 'bg-rose-100 text-rose-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {item.is_overdue ? 'Due / Overdue' : 'Due Soon'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg border border-slate-100 bg-white/80 p-2.5 text-xs sm:grid-cols-2">
+                    <div>
+                      <span className="block text-[11px] text-slate-500">Next Service Date:</span>
+                      <span className="font-medium text-slate-800">
+                        {item.next_service_date ? formatDate(item.next_service_date) : 'Not specified'}
+                      </span>
+                      {item.days_remaining !== null && (
+                        <span
+                          className={`ml-1.5 text-[11px] font-semibold ${
+                            item.days_remaining < 0
+                              ? 'text-rose-600'
+                              : item.days_remaining <= 30
+                                ? 'text-amber-600'
+                                : 'text-slate-600'
+                          }`}
+                        >
+                          ({formatDays(item.days_remaining)})
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">Next Service Odometer:</span>
+                      <span className="font-medium text-slate-800">
+                        {item.next_service_odometer_km !== null
+                          ? `${Number(item.next_service_odometer_km).toLocaleString()} km`
+                          : 'Not specified'}
+                      </span>
+                      {item.km_remaining !== null && (
+                        <span
+                          className={`ml-1.5 text-[11px] font-semibold ${
+                            item.km_remaining <= 0
+                              ? 'text-rose-600'
+                              : item.km_remaining <= 500
+                                ? 'text-amber-600'
+                                : 'text-slate-600'
+                          }`}
+                        >
+                          ({formatKm(item.km_remaining)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      Trigger:{' '}
+                      <strong className="font-medium text-slate-700">
+                        {item.due_reason === 'both'
+                          ? 'Date & Odometer reached'
+                          : item.due_reason === 'odometer'
+                            ? 'Odometer (≤ 500 km remaining)'
+                            : 'Schedule (≤ 30 days remaining)'}
+                      </strong>
+                    </span>
+                    <span className="capitalize">{formatLabel(item.status)}</span>
+                  </div>
                 </div>
               ))
             ) : (
-              <p className="text-sm text-slate-500">No maintenance due alerts.</p>
+              <p className="text-sm text-slate-500">No preventive maintenance due alerts.</p>
             )}
           </div>
         </article>
@@ -493,7 +596,22 @@ function DashboardPage() {
                         <p className="mt-1 text-xs text-slate-500">{item.purpose}</p>
                       </td>
                       <td className="px-4 py-3 text-slate-700">
-                        <p>{item.vehicle_code}</p>
+                        {item.vehicle_id ? (
+                          <Link
+                            className="font-semibold text-teal-800 transition hover:text-teal-950 hover:underline"
+                            title={`View ${item.vehicle_code} profile`}
+                            to={`/vehicle-profile?id=${item.vehicle_id}`}
+                          >
+                            {item.vehicle_code}
+                            {item.vehicle_name && (
+                              <span className="block text-xs font-normal text-slate-500">
+                                {item.vehicle_name}
+                              </span>
+                            )}
+                          </Link>
+                        ) : (
+                          <p className="font-medium">{item.vehicle_code}</p>
+                        )}
                         <p className="mt-1 text-xs text-slate-500">{item.driver_name ?? 'No driver assigned'}</p>
                       </td>
                       <td className="px-4 py-3">
@@ -549,7 +667,22 @@ function DashboardPage() {
                         </p>
                       </td>
                       <td className="px-4 py-3 text-slate-700">
-                        <p>{item.vehicle_code}</p>
+                        {item.vehicle_id ? (
+                          <Link
+                            className="font-semibold text-teal-800 transition hover:text-teal-950 hover:underline"
+                            title={`View ${item.vehicle_code} profile`}
+                            to={`/vehicle-profile?id=${item.vehicle_id}`}
+                          >
+                            {item.vehicle_code}
+                            {item.vehicle_name && (
+                              <span className="block text-xs font-normal text-slate-500">
+                                {item.vehicle_name}
+                              </span>
+                            )}
+                          </Link>
+                        ) : (
+                          <p className="font-medium">{item.vehicle_code}</p>
+                        )}
                         <p className="mt-1 text-xs text-slate-500">
                           Distance: {item.distance_km ?? '-'}
                         </p>

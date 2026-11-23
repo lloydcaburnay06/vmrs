@@ -34,9 +34,10 @@ class UserRepository extends BaseRepository
      */
     public function allForAdmin(): array
     {
-        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.status, u.created_at, u.updated_at
+        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.unit_id, un.name AS unit_name, u.status, u.created_at, u.updated_at
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id
+                LEFT JOIN units un ON un.id = u.unit_id
                 ORDER BY u.id DESC";
 
         return $this->db->query($sql)->fetchAll();
@@ -47,9 +48,10 @@ class UserRepository extends BaseRepository
      */
     public function pendingRegistrations(): array
     {
-        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.status, u.created_at, u.updated_at
+        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.unit_id, un.name AS unit_name, u.status, u.created_at, u.updated_at
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id
+                LEFT JOIN units un ON un.id = u.unit_id
                 WHERE u.status = 'pending'
                 ORDER BY u.created_at ASC";
 
@@ -61,9 +63,10 @@ class UserRepository extends BaseRepository
      */
     public function findForAdmin(int $id): ?array
     {
-        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.status, u.created_at, u.updated_at
+        $sql = "SELECT u.id, u.role_id, r.name AS role_name, u.employee_no, u.first_name, u.last_name, u.email, u.phone, u.unit_id, un.name AS unit_name, u.status, u.created_at, u.updated_at
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id
+                LEFT JOIN units un ON un.id = u.unit_id
                 WHERE u.id = :id
                 LIMIT 1";
 
@@ -80,8 +83,8 @@ class UserRepository extends BaseRepository
      */
     public function create(array $input): int
     {
-        $sql = "INSERT INTO users (role_id, employee_no, first_name, last_name, email, password_hash, phone, status)
-                VALUES (:role_id, :employee_no, :first_name, :last_name, :email, :password_hash, :phone, :status)";
+        $sql = "INSERT INTO users (role_id, employee_no, first_name, last_name, email, password_hash, phone, unit_id, status)
+                VALUES (:role_id, :employee_no, :first_name, :last_name, :email, :password_hash, :phone, :unit_id, :status)";
 
         $statement = $this->db->prepare($sql);
         $statement->bindValue(':role_id', (int) $input['role_id'], PDO::PARAM_INT);
@@ -91,6 +94,8 @@ class UserRepository extends BaseRepository
         $statement->bindValue(':email', $input['email']);
         $statement->bindValue(':password_hash', $input['password_hash']);
         $statement->bindValue(':phone', $input['phone']);
+        $unitId = isset($input['unit_id']) && $input['unit_id'] !== null ? (int) $input['unit_id'] : null;
+        $statement->bindValue(':unit_id', $unitId, $unitId !== null ? PDO::PARAM_INT : PDO::PARAM_NULL);
         $statement->bindValue(':status', $input['status']);
         $statement->execute();
 
@@ -109,6 +114,7 @@ class UserRepository extends BaseRepository
                         last_name = :last_name,
                         email = :email,
                         phone = :phone,
+                        unit_id = :unit_id,
                         status = :status";
 
         if (isset($input['password_hash']) && is_string($input['password_hash']) && $input['password_hash'] !== '') {
@@ -125,6 +131,8 @@ class UserRepository extends BaseRepository
         $statement->bindValue(':last_name', $input['last_name']);
         $statement->bindValue(':email', $input['email']);
         $statement->bindValue(':phone', $input['phone']);
+        $unitId = isset($input['unit_id']) && $input['unit_id'] !== null ? (int) $input['unit_id'] : null;
+        $statement->bindValue(':unit_id', $unitId, $unitId !== null ? PDO::PARAM_INT : PDO::PARAM_NULL);
         $statement->bindValue(':status', $input['status']);
 
         if (isset($input['password_hash']) && is_string($input['password_hash']) && $input['password_hash'] !== '') {

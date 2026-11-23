@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import FormModal from '../components/FormModal'
 import Pagination from '../components/Pagination'
 import { apiBasePrefix } from '../config'
@@ -11,7 +12,6 @@ import type {
   TripLogItem,
   VehicleOption,
 } from '../types'
-import { formatDate, formatDateTime } from '../utils/dateTime'
 
 const createEmptyVehicleForm = () => ({
   vehicle_code: '',
@@ -36,6 +36,7 @@ const createEmptyVehicleForm = () => ({
 })
 
 function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
+  const navigate = useNavigate()
   const [vehicles, setVehicles] = useState<ManagedVehicle[]>([])
   const [vehicleTypes, setVehicleTypes] = useState<VehicleOption[]>([])
   const [locations, setLocations] = useState<VehicleOption[]>([])
@@ -51,7 +52,6 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
   const [currentPage, setCurrentPage] = useState(1)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
-  const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null)
   const [form, setForm] = useState(createEmptyVehicleForm)
   const canView = ['admin', 'manager', 'cao'].includes(currentUser.role)
   const canManage = currentUser.role === 'admin'
@@ -182,31 +182,6 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
     return filteredVehicles.slice(start, start + pageSize)
   }, [currentPage, filteredVehicles])
 
-  const selectedVehicle = selectedVehicleId !== null
-    ? vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ?? null
-    : null
-
-  const selectedVehicleMaintenanceRecords = useMemo(
-    () =>
-      selectedVehicleId === null
-        ? []
-        : maintenanceRecords.filter((item) => item.vehicle_id === selectedVehicleId),
-    [maintenanceRecords, selectedVehicleId],
-  )
-  const selectedVehicleFuelLogs = useMemo(
-    () =>
-      selectedVehicleId === null
-        ? []
-        : fuelLogs.filter((item) => item.vehicle_id === selectedVehicleId),
-    [fuelLogs, selectedVehicleId],
-  )
-  const selectedVehicleTripLogs = useMemo(
-    () =>
-      selectedVehicleId === null
-        ? []
-        : tripLogs.filter((item) => item.vehicle_id === selectedVehicleId),
-    [selectedVehicleId, tripLogs],
-  )
 
   const resetForm = () => {
     setShowForm(false)
@@ -319,9 +294,6 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
       if (editingId === id) {
         resetForm()
       }
-      if (selectedVehicleId === id) {
-        setSelectedVehicleId(null)
-      }
     } catch {
       setError('Unable to delete vehicle.')
     }
@@ -343,26 +315,6 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
         return 'bg-slate-100 text-slate-700'
     }
   }
-
-  const maintenanceStatusBadgeClass = (status: MaintenanceRecordItem['status']) => {
-    switch (status) {
-      case 'open':
-        return 'bg-amber-100 text-amber-800'
-      case 'in_progress':
-        return 'bg-sky-100 text-sky-800'
-      case 'completed':
-        return 'bg-emerald-100 text-emerald-800'
-      case 'cancelled':
-        return 'bg-slate-200 text-slate-700'
-      default:
-        return 'bg-slate-100 text-slate-700'
-    }
-  }
-
-  const tripStatusBadgeClass = (status: TripLogItem['status']) =>
-    status === 'active'
-      ? 'bg-amber-100 text-amber-800'
-      : 'bg-emerald-100 text-emerald-800'
 
   const vehicleCounts = useMemo(() => ({
     total: vehicles.length,
@@ -388,284 +340,297 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
 
   return (
     <div className="space-y-5">
-      <FormModal onClose={resetForm} open={showForm && canManage} title={editingId ? `Edit Vehicle #${editingId}` : 'Create Vehicle'}>
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-3" onSubmit={submitForm}>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, vehicle_code: event.target.value }))} placeholder="Vehicle code" required value={form.vehicle_code} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, plate_no: event.target.value }))} placeholder="Plate no" required value={form.plate_no} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, vin: event.target.value }))} placeholder="VIN (optional)" value={form.vin} />
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, type_id: event.target.value }))} required value={form.type_id}>
-            <option value="">Select type</option>
-            {vehicleTypes.map((type) => (
-              <option key={type.id} value={type.id}>{type.name}</option>
-            ))}
-          </select>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, service_type: event.target.value as 'ambulance' | 'administrative' }))} value={form.service_type}>
-            <option value="administrative">administrative</option>
-            <option value="ambulance">ambulance</option>
-          </select>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, current_location_id: event.target.value }))} value={form.current_location_id}>
-            <option value="">No location</option>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>{location.name}</option>
-            ))}
-          </select>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value }))} value={form.status}>
-            <option value="available">available</option>
-            <option value="reserved">reserved</option>
-            <option value="in_use">in_use</option>
-            <option value="maintenance">maintenance</option>
-            <option value="inactive">inactive</option>
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, make: event.target.value }))} placeholder="Make" required value={form.make} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, model: event.target.value }))} placeholder="Model" required value={form.model} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, year: event.target.value }))} placeholder="Year" value={form.year} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, color: event.target.value }))} placeholder="Color" value={form.color} />
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, transmission: event.target.value }))} value={form.transmission}>
-            <option value="">Transmission</option>
-            <option value="manual">manual</option>
-            <option value="automatic">automatic</option>
-            <option value="cvt">cvt</option>
-            <option value="other">other</option>
-          </select>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, fuel_type: event.target.value }))} value={form.fuel_type}>
-            <option value="">Fuel type</option>
-            <option value="gasoline">gasoline</option>
-            <option value="diesel">diesel</option>
-            <option value="electric">electric</option>
-            <option value="hybrid">hybrid</option>
-            <option value="lpg">lpg</option>
-            <option value="other">other</option>
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, seats: event.target.value }))} placeholder="Seats" value={form.seats} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, payload_kg: event.target.value }))} placeholder="Payload kg" value={form.payload_kg} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))} placeholder="Odometer km" required value={form.odometer_km} />
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Registration Expiry
-            <input
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-              onChange={(event) => setForm((prev) => ({ ...prev, registration_expiry: event.target.value }))}
-              type="date"
-              value={form.registration_expiry}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Insurance Expiry
-            <input
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-              onChange={(event) => setForm((prev) => ({ ...prev, insurance_expiry: event.target.value }))}
-              type="date"
-              value={form.insurance_expiry}
-            />
-          </label>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-3" onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} placeholder="Notes" value={form.notes} />
-          <div className="md:col-span-3">
-            <button className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">
-              {saving ? 'Saving...' : editingId ? 'Update Vehicle' : 'Create Vehicle'}
+      <FormModal
+        maxWidthClass="max-w-4xl"
+        onClose={resetForm}
+        open={showForm && canManage}
+        subtitle={editingId ? 'Modify vehicle specifications, assignments, and operational status.' : 'Register a new vehicle into the hospital fleet.'}
+        title={editingId ? `Edit Vehicle #${editingId}` : 'Create Vehicle'}
+      >
+        <form className="space-y-6" onSubmit={submitForm}>
+          {/* Section 1: Identification & Classification */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">1</span>
+              Identification & Classification
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vehicle Code <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, vehicle_code: event.target.value }))}
+                  placeholder="e.g. AMB-01"
+                  required
+                  value={form.vehicle_code}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Plate Number <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, plate_no: event.target.value }))}
+                  placeholder="e.g. SAA-1234"
+                  required
+                  value={form.plate_no}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>VIN / Chassis (Optional)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, vin: event.target.value }))}
+                  placeholder="17-digit VIN"
+                  value={form.vin}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vehicle Type <span className="text-rose-500">*</span></span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, type_id: event.target.value }))}
+                  required
+                  value={form.type_id}
+                >
+                  <option value="">Select type</option>
+                  {vehicleTypes.map((type) => (
+                    <option key={type.id} value={type.id}>{type.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Service Category</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, service_type: event.target.value as 'ambulance' | 'administrative' }))}
+                  value={form.service_type}
+                >
+                  <option value="administrative">administrative</option>
+                  <option value="ambulance">ambulance</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Operational Status</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value }))}
+                  value={form.status}
+                >
+                  <option value="available">available</option>
+                  <option value="reserved">reserved</option>
+                  <option value="in_use">in_use</option>
+                  <option value="maintenance">maintenance</option>
+                  <option value="inactive">inactive</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2 md:col-span-3">
+                <span>Station / Location</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, current_location_id: event.target.value }))}
+                  value={form.current_location_id}
+                >
+                  <option value="">No designated location</option>
+                  {locations.map((location) => (
+                    <option key={location.id} value={location.id}>{location.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {/* Section 2: Technical Specifications */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">2</span>
+              Technical Specifications
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-4">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Make <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, make: event.target.value }))}
+                  placeholder="e.g. Toyota"
+                  required
+                  value={form.make}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Model <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, model: event.target.value }))}
+                  placeholder="e.g. Hiace"
+                  required
+                  value={form.model}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Year</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, year: event.target.value }))}
+                  placeholder="e.g. 2023"
+                  value={form.year}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Color</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, color: event.target.value }))}
+                  placeholder="e.g. White"
+                  value={form.color}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Transmission</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, transmission: event.target.value }))}
+                  value={form.transmission}
+                >
+                  <option value="">Select transmission</option>
+                  <option value="manual">manual</option>
+                  <option value="automatic">automatic</option>
+                  <option value="cvt">cvt</option>
+                  <option value="other">other</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Fuel Type</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, fuel_type: event.target.value }))}
+                  value={form.fuel_type}
+                >
+                  <option value="">Select fuel type</option>
+                  <option value="diesel">diesel</option>
+                  <option value="gasoline">gasoline</option>
+                  <option value="electric">electric</option>
+                  <option value="hybrid">hybrid</option>
+                  <option value="lpg">lpg</option>
+                  <option value="other">other</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Passenger Seats</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, seats: event.target.value }))}
+                  placeholder="e.g. 12"
+                  value={form.seats}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Payload (kg)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, payload_kg: event.target.value }))}
+                  placeholder="e.g. 1000"
+                  value={form.payload_kg}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section 3: Compliance & Metering */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">3</span>
+              Compliance & Metering
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Current Odometer (km) <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, odometer_km: event.target.value }))}
+                  placeholder="e.g. 45000"
+                  required
+                  value={form.odometer_km}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Registration Expiry</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, registration_expiry: event.target.value }))}
+                  type="date"
+                  value={form.registration_expiry}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Insurance Expiry</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, insurance_expiry: event.target.value }))}
+                  type="date"
+                  value={form.insurance_expiry}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-3">
+                <span>Notes & Remarks</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
+                  placeholder="Special equipment, hospital department assignment notes, or remarks"
+                  value={form.notes}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
+              disabled={saving}
+              type="submit"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Vehicle'
+              ) : (
+                'Create Vehicle'
+              )}
             </button>
           </div>
         </form>
       </FormModal>
 
-      <FormModal
-        maxWidthClass="max-w-6xl"
-        onClose={() => setSelectedVehicleId(null)}
-        open={selectedVehicle !== null}
-        title={selectedVehicle ? `Vehicle Record: ${selectedVehicle.vehicle_code}` : 'Vehicle Record'}
-      >
-        {selectedVehicle ? (
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-              <article className="rounded-2xl border border-teal-100 bg-teal-50/40 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.22em] text-teal-700">Vehicle Profile</p>
-                    <h4 className="mt-2 text-xl font-semibold text-slate-900">
-                      {selectedVehicle.make} {selectedVehicle.model}
-                    </h4>
-                    <p className="mt-1 text-sm text-slate-600">
-                      {selectedVehicle.vehicle_code} · Plate {selectedVehicle.plate_no}
-                    </p>
-                  </div>
-                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${vehicleStatusBadgeClass(selectedVehicle.status)}`}>
-                    {selectedVehicle.status}
-                  </span>
-                </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
-                  <p><span className="font-semibold text-slate-700">Type:</span> {selectedVehicle.type_name}</p>
-                  <p><span className="font-semibold text-slate-700">Service:</span> {selectedVehicle.service_type}</p>
-                  <p><span className="font-semibold text-slate-700">Location:</span> {selectedVehicle.location_name ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Odometer:</span> {selectedVehicle.odometer_km}</p>
-                  <p><span className="font-semibold text-slate-700">VIN:</span> {selectedVehicle.vin ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Fuel Type:</span> {selectedVehicle.fuel_type ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Transmission:</span> {selectedVehicle.transmission ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Seats:</span> {selectedVehicle.seats ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Payload:</span> {selectedVehicle.payload_kg ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Color:</span> {selectedVehicle.color ?? '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Registration Expiry:</span> {selectedVehicle.registration_expiry ? formatDate(selectedVehicle.registration_expiry) : '-'}</p>
-                  <p><span className="font-semibold text-slate-700">Insurance Expiry:</span> {selectedVehicle.insurance_expiry ? formatDate(selectedVehicle.insurance_expiry) : '-'}</p>
-                  <p className="md:col-span-2"><span className="font-semibold text-slate-700">Notes:</span> {selectedVehicle.notes?.trim() ? selectedVehicle.notes : '-'}</p>
-                </div>
-              </article>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1">
-                <article className="rounded-2xl border border-amber-100 bg-amber-50/60 p-4">
-                  <p className="text-xs uppercase tracking-wide text-amber-700">Maintenance Records</p>
-                  <p className="mt-2 text-3xl font-semibold text-amber-900">{selectedVehicleMaintenanceRecords.length}</p>
-                </article>
-                <article className="rounded-2xl border border-cyan-100 bg-cyan-50/60 p-4">
-                  <p className="text-xs uppercase tracking-wide text-cyan-700">Fuel Logs</p>
-                  <p className="mt-2 text-3xl font-semibold text-cyan-900">{selectedVehicleFuelLogs.length}</p>
-                </article>
-                <article className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
-                  <p className="text-xs uppercase tracking-wide text-emerald-700">Trip Logs</p>
-                  <p className="mt-2 text-3xl font-semibold text-emerald-900">{selectedVehicleTripLogs.length}</p>
-                </article>
-              </div>
-            </div>
-
-            <article className="rounded-2xl border border-teal-100 bg-white">
-              <div className="border-b border-teal-100 px-4 py-3">
-                <h4 className="text-sm font-semibold text-slate-900">Maintenance History</h4>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-teal-50 text-xs uppercase tracking-wide text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Service Date</th>
-                      <th className="px-4 py-3">Type</th>
-                      <th className="px-4 py-3">Vendor</th>
-                      <th className="px-4 py-3">Cost</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedVehicleMaintenanceRecords.length === 0 ? (
-                      <tr>
-                        <td className="px-4 py-6 text-slate-500" colSpan={6}>No maintenance records found for this vehicle.</td>
-                      </tr>
-                    ) : (
-                      selectedVehicleMaintenanceRecords.map((item) => (
-                        <tr className="border-t border-slate-100" key={item.id}>
-                          <td className="px-4 py-3 text-slate-700">{formatDate(item.service_date)}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.maintenance_type}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.vendor ?? '-'}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.cost ?? '-'}</td>
-                          <td className="px-4 py-3">
-                            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${maintenanceStatusBadgeClass(item.status)}`}>
-                              {item.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700">
-                            <p>{item.description}</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              Next service: {item.next_service_date ? formatDate(item.next_service_date) : '-'} | Odometer: {item.odometer_km ?? '-'}
-                            </p>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-
-            <article className="rounded-2xl border border-teal-100 bg-white">
-              <div className="border-b border-teal-100 px-4 py-3">
-                <h4 className="text-sm font-semibold text-slate-900">Fuel Log History</h4>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-teal-50 text-xs uppercase tracking-wide text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Fueled At</th>
-                      <th className="px-4 py-3">Liters</th>
-                      <th className="px-4 py-3">Unit Price</th>
-                      <th className="px-4 py-3">Total Cost</th>
-                      <th className="px-4 py-3">Station</th>
-                      <th className="px-4 py-3">Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedVehicleFuelLogs.length === 0 ? (
-                      <tr>
-                        <td className="px-4 py-6 text-slate-500" colSpan={6}>No fuel logs found for this vehicle.</td>
-                      </tr>
-                    ) : (
-                      selectedVehicleFuelLogs.map((item) => (
-                        <tr className="border-t border-slate-100" key={item.id}>
-                          <td className="px-4 py-3 text-slate-700">{formatDateTime(item.fueled_at)}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.liters}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.unit_price ?? '-'}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.total_cost ?? '-'}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.fuel_station ?? '-'}</td>
-                          <td className="px-4 py-3 text-slate-700">
-                            <p>{item.notes?.trim() ? item.notes : '-'}</p>
-                            <p className="mt-1 text-xs text-slate-500">Odometer: {item.odometer_km ?? '-'}</p>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-
-            <article className="rounded-2xl border border-teal-100 bg-white">
-              <div className="border-b border-teal-100 px-4 py-3">
-                <h4 className="text-sm font-semibold text-slate-900">Trip Log History</h4>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-teal-50 text-xs uppercase tracking-wide text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Reservation</th>
-                      <th className="px-4 py-3">Driver</th>
-                      <th className="px-4 py-3">Departure</th>
-                      <th className="px-4 py-3">Return</th>
-                      <th className="px-4 py-3">Distance</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedVehicleTripLogs.length === 0 ? (
-                      <tr>
-                        <td className="px-4 py-6 text-slate-500" colSpan={7}>No trip logs found for this vehicle.</td>
-                      </tr>
-                    ) : (
-                      selectedVehicleTripLogs.map((item) => (
-                        <tr className="border-t border-slate-100" key={item.id}>
-                          <td className="px-4 py-3 text-slate-700">
-                            <p className="font-medium text-slate-900">{item.reservation_no}</p>
-                            <p className="mt-1 text-xs text-slate-500">{item.purpose}</p>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700">{item.driver_name ?? '-'}</td>
-                          <td className="px-4 py-3 text-slate-700">{formatDateTime(item.check_out_at ?? item.actual_start_at ?? item.scheduled_start_at)}</td>
-                          <td className="px-4 py-3 text-slate-700">{formatDateTime(item.check_in_at ?? item.actual_end_at ?? item.scheduled_end_at)}</td>
-                          <td className="px-4 py-3 text-slate-700">{item.distance_km ?? '-'}</td>
-                          <td className="px-4 py-3">
-                            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${tripStatusBadgeClass(item.status)}`}>
-                              {item.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700">
-                            <p>Requester: {item.requester_name}</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              Fuel used: {item.fuel_used_liters ?? '-'} · Notes: {item.incident_report?.trim() ? item.incident_report : '-'}
-                            </p>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          </div>
-        ) : null}
-      </FormModal>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <article className="rounded-2xl border border-cyan-100 bg-cyan-50/60 p-4">
@@ -693,7 +658,7 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
         <div className="flex items-center justify-between border-b border-teal-100 px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Vehicles</h3>
-            <p className="mt-1 text-xs text-slate-500">Open a vehicle to see its maintenance records, fuel logs, and trip logs.</p>
+            <p className="mt-1 text-xs text-slate-500">Click any vehicle to view its comprehensive profile, specifications, and analytics.</p>
           </div>
           <div className="flex items-center gap-2">
             {canManage ? (
@@ -781,16 +746,34 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
                     const counts = getVehicleCounts(vehicle.id)
 
                     return (
-                      <tr className="border-t border-slate-100" key={vehicle.id}>
-                        <td className="px-4 py-3 font-medium text-slate-900">{vehicle.vehicle_code}</td>
-                        <td className="px-4 py-3 text-slate-700">{vehicle.plate_no}</td>
+                      <tr
+                        className="border-t border-slate-100 hover:bg-teal-50/40 transition-colors cursor-pointer"
+                        key={vehicle.id}
+                        onClick={() => navigate(`/vehicle-profile?id=${vehicle.id}`)}
+                      >
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          <Link
+                            className="font-bold text-teal-700 hover:text-teal-900 hover:underline inline-flex items-center gap-1.5"
+                            onClick={(event) => event.stopPropagation()}
+                            to={`/vehicle-profile?id=${vehicle.id}`}
+                          >
+                            {vehicle.vehicle_code}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700 font-mono text-xs">{vehicle.plate_no}</td>
                         <td className="px-4 py-3 text-slate-700">
-                          <p>{vehicle.make} {vehicle.model}</p>
-                          <p className="mt-1 text-xs text-slate-500">{vehicle.location_name ?? 'No location assigned'}</p>
+                          <Link
+                            className="font-semibold text-slate-900 hover:text-teal-700 hover:underline block"
+                            onClick={(event) => event.stopPropagation()}
+                            to={`/vehicle-profile?id=${vehicle.id}`}
+                          >
+                            {vehicle.make} {vehicle.model}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-slate-500">{vehicle.location_name ?? 'No location assigned'}</p>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
-                          <p>{vehicle.type_name}</p>
-                          <p className="mt-1 text-xs text-slate-500">{vehicle.service_type}</p>
+                          <p className="font-medium text-slate-800">{vehicle.type_name}</p>
+                          <p className="mt-0.5 text-xs text-slate-500 capitalize">{vehicle.service_type}</p>
                         </td>
                         <td className="px-4 py-3">
                           <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${vehicleStatusBadgeClass(vehicle.status)}`}>
@@ -798,23 +781,26 @@ function VehiclesPage({ currentUser }: { currentUser: AuthUser }) {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
-                          <p className="text-xs">Maintenance: {counts.maintenance}</p>
-                          <p className="mt-1 text-xs">Fuel: {counts.fuel}</p>
-                          <p className="mt-1 text-xs">Trips: {counts.trips}</p>
+                          <p className="text-xs">Maintenance: <span className="font-semibold text-slate-800">{counts.maintenance}</span></p>
+                          <p className="mt-0.5 text-xs">Fuel: <span className="font-semibold text-slate-800">{counts.fuel}</span></p>
+                          <p className="mt-0.5 text-xs">Trips: <span className="font-semibold text-slate-800">{counts.trips}</span></p>
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800"
-                              onClick={() => setSelectedVehicleId(vehicle.id)}
-                              type="button"
+                        <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 hover:border-teal-400 shadow-sm"
+                              to={`/vehicle-profile?id=${vehicle.id}`}
                             >
-                              View History
-                            </button>
+                              <svg className="h-3.5 w-3.5 text-teal-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                              </svg>
+                              <span>View Profile</span>
+                            </Link>
                             {canManage ? (
                               <>
-                                <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800" onClick={() => startEdit(vehicle.id)} type="button">Edit</button>
-                                <button className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700" onClick={() => deleteVehicle(vehicle.id)} type="button">Delete</button>
+                                <button className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 transition" onClick={() => startEdit(vehicle.id)} type="button">Edit</button>
+                                <button className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 transition" onClick={() => deleteVehicle(vehicle.id)} type="button">Delete</button>
                               </>
                             ) : null}
                           </div>

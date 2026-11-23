@@ -415,35 +415,127 @@ function DriverWorkSchedulesPage({ currentUser }: { currentUser: AuthUser }) {
   return (
     <div className="space-y-5">
       <FormModal
+        maxWidthClass="max-w-3xl"
         onClose={resetForm}
         open={showForm}
+        subtitle={editingId ? 'Modify driver shift assignment, working hours, or leave status.' : 'Assign driver daily duty shift, active working hours, and availability.'}
         title={editingId ? `Edit Work Schedule #${editingId}` : 'Create Driver Work Schedule'}
       >
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-3" onSubmit={submitForm}>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, driver_id: event.target.value }))} required value={form.driver_id}>
-            <option value="">Select driver</option>
-            {drivers.map((driver) => (
-              <option key={driver.id} value={driver.id}>{driver.name}</option>
-            ))}
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, work_date: event.target.value }))} required type="date" value={form.work_date} />
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, shift_type: event.target.value as 'regular' | 'overtime' | 'off' | 'leave' }))} value={form.shift_type}>
-            <option value="regular">regular</option>
-            <option value="overtime">overtime</option>
-            <option value="off">off</option>
-            <option value="leave">leave</option>
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, start_time: event.target.value }))} required type="time" value={form.start_time.slice(0, 5)} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, end_time: event.target.value }))} required type="time" value={form.end_time.slice(0, 5)} />
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as 'scheduled' | 'completed' | 'cancelled' }))} value={form.status}>
-            <option value="scheduled">scheduled</option>
-            <option value="completed">completed</option>
-            <option value="cancelled">cancelled</option>
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring md:col-span-3" onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} placeholder="Notes (optional)" value={form.notes} />
-          <div className="md:col-span-3">
-            <button className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">
-              {saving ? 'Saving...' : editingId ? 'Update Work Schedule' : 'Create Work Schedule'}
+        <form className="space-y-5" onSubmit={submitForm}>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2 md:col-span-2">
+              <span>Driver <span className="text-rose-500">*</span></span>
+              <select
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, driver_id: event.target.value }))}
+                required
+                value={form.driver_id}
+              >
+                <option value="">Select driver</option>
+                {drivers.map((driver) => (
+                  <option key={driver.id} value={driver.id}>{driver.name}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Duty Date <span className="text-rose-500">*</span></span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, work_date: event.target.value }))}
+                required
+                type="date"
+                value={form.work_date}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Shift Type</span>
+              <select
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, shift_type: event.target.value as 'regular' | 'overtime' | 'off' | 'leave' }))}
+                value={form.shift_type}
+              >
+                <option value="regular">regular</option>
+                <option value="overtime">overtime</option>
+                <option value="off">off</option>
+                <option value="leave">leave</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Start Time <span className="text-rose-500">*</span></span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, start_time: event.target.value }))}
+                required
+                type="time"
+                value={form.start_time.slice(0, 5)}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>End Time <span className="text-rose-500">*</span></span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, end_time: event.target.value }))}
+                required
+                type="time"
+                value={form.end_time.slice(0, 5)}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2 md:col-span-3">
+              <span>Schedule Status</span>
+              <select
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as 'scheduled' | 'completed' | 'cancelled' }))}
+                value={form.status}
+              >
+                <option value="scheduled">scheduled</option>
+                <option value="completed">completed</option>
+                <option value="cancelled">cancelled</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2 md:col-span-3">
+              <span>Duty Notes / Standby Instructions (Optional)</span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
+                placeholder="e.g. On standby for Emergency Room ambulance transfers"
+                value={form.notes}
+              />
+            </label>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
+              disabled={saving}
+              type="submit"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Work Schedule'
+              ) : (
+                'Create Work Schedule'
+              )}
             </button>
           </div>
         </form>

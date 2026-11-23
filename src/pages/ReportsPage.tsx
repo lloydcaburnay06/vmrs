@@ -4,6 +4,7 @@ import type {
   AuthUser,
   FuelLogItem,
   MaintenanceRecordItem,
+  ManagedDriver,
   ManagedVehicle,
   TravelRequestItem,
   TripLogItem,
@@ -32,6 +33,8 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
   const [error, setError] = useState('')
   const [startDate, setStartDate] = useState(() => getCurrentMonthRange().start)
   const [endDate, setEndDate] = useState(() => getCurrentMonthRange().end)
+  const [drivers, setDrivers] = useState<ManagedDriver[]>([])
+  const [selectedDriverId, setSelectedDriverId] = useState<string>('')
 
   const canAccess = currentUser.role === 'admin' || currentUser.role === 'manager'
 
@@ -44,13 +47,17 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
         start_date: startDate,
         end_date: endDate,
       })
+      if (selectedDriverId !== '') {
+        params.set('driver_id', selectedDriverId)
+      }
 
-      const [requestsResponse, vehiclesResponse, maintenanceResponse, fuelResponse, tripsResponse] = await Promise.all([
+      const [requestsResponse, vehiclesResponse, maintenanceResponse, fuelResponse, tripsResponse, driversResponse] = await Promise.all([
         fetch(`${apiBasePrefix}/api/travel-requests`),
         fetch(`${apiBasePrefix}/api/vehicles`),
         fetch(`${apiBasePrefix}/api/maintenance-records`),
         fetch(`${apiBasePrefix}/api/fuel-logs`),
         fetch(`${apiBasePrefix}/api/trip-logs?${params.toString()}`),
+        fetch(`${apiBasePrefix}/api/drivers`),
       ])
 
       if (
@@ -76,6 +83,11 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
       setMaintenance(maintenancePayload.data)
       setFuelLogs(fuelPayload.data)
       setTripLogs(tripsPayload.data)
+
+      if (driversResponse.ok) {
+        const driversPayload = (await driversResponse.json()) as { data: ManagedDriver[] }
+        setDrivers(driversPayload.data)
+      }
     } catch {
       setError('Unable to connect to report endpoints.')
     } finally {
@@ -89,12 +101,59 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
     }
 
     loadReports().catch(() => setLoading(false))
-  }, [canAccess, startDate, endDate])
+  }, [canAccess, startDate, endDate, selectedDriverId])
+
+  const driverOptions = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const d of drivers) {
+      map.set(d.id, `${d.first_name} ${d.last_name}`)
+    }
+    for (const trip of tripLogs) {
+      if (trip.driver_id && trip.driver_name && !map.has(trip.driver_id)) {
+        map.set(trip.driver_id, trip.driver_name)
+      }
+    }
+    for (const req of requests) {
+      if (req.assigned_driver_id && req.driver_name && !map.has(req.assigned_driver_id)) {
+        map.set(req.assigned_driver_id, req.driver_name)
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [drivers, tripLogs, requests])
+
+  const selectedDriverName = useMemo(() => {
+    if (!selectedDriverId) return ''
+    const match = driverOptions.find((d) => d.id === Number(selectedDriverId))
+    return match ? match.name : ''
+  }, [driverOptions, selectedDriverId])
 
   const filteredRequests = useMemo(
-    () => requests.filter((item) => inRange(item.start_at, startDate, endDate)),
-    [endDate, requests, startDate],
+    () =>
+      requests.filter((item) => {
+        if (!inRange(item.start_at, startDate, endDate)) {
+          return false
+        }
+        if (selectedDriverId !== '' && item.assigned_driver_id !== Number(selectedDriverId)) {
+          return false
+        }
+        return true
+      }),
+    [endDate, requests, selectedDriverId, startDate],
   )
+
+  const filteredTripLogs = useMemo(
+    () =>
+      tripLogs.filter((trip) => {
+        if (selectedDriverId !== '' && trip.driver_id !== Number(selectedDriverId)) {
+          return false
+        }
+        return true
+      }),
+    [selectedDriverId, tripLogs],
+  )
+
   const filteredMaintenance = useMemo(
     () => maintenance.filter((item) => inRange(item.service_date, startDate, endDate)),
     [endDate, maintenance, startDate],
@@ -117,7 +176,7 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
 
   const utilizationRows = useMemo(() => {
     const rows = vehicles.map((vehicle) => {
-      const vehicleTrips = tripLogs.filter((trip) => trip.vehicle_id === vehicle.id)
+      const vehicleTrips = filteredTripLogs.filter((trip) => trip.vehicle_id === vehicle.id)
       const tripCount = vehicleTrips.length
       const completedCount = vehicleTrips.filter((trip) => trip.status === 'completed').length
       const distanceKm = vehicleTrips.reduce((sum, trip) => sum + Number(trip.distance_km ?? 0), 0)
@@ -135,7 +194,7 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
     })
 
     return rows.filter((row) => row.trip_count > 0).sort((left, right) => right.trip_count - left.trip_count).slice(0, 8)
-  }, [tripLogs, vehicles])
+  }, [filteredTripLogs, vehicles])
 
   const spendRows = useMemo(() => {
     const rows = vehicles.map((vehicle) => {
@@ -194,9 +253,9 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
   return (
     <div className="space-y-5">
       <article className="rounded-2xl border border-teal-100 bg-white p-4 md:p-5">
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[auto_auto_1fr_auto]">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[auto_auto_auto_1fr_auto]">
           <label className="flex items-center gap-2 rounded-xl border border-teal-200 px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring">
-            <span className="whitespace-nowrap">Start Date</span>
+            <span className="whitespace-nowrap font-medium">Start Date</span>
             <input
               className="w-full border-0 bg-transparent p-0 text-xs outline-none"
               onChange={(event) => setStartDate(event.target.value)}
@@ -205,7 +264,7 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
             />
           </label>
           <label className="flex items-center gap-2 rounded-xl border border-teal-200 px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring">
-            <span className="whitespace-nowrap">End Date</span>
+            <span className="whitespace-nowrap font-medium">End Date</span>
             <input
               className="w-full border-0 bg-transparent p-0 text-xs outline-none"
               onChange={(event) => setEndDate(event.target.value)}
@@ -213,16 +272,48 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
               value={endDate}
             />
           </label>
-          <div className="rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-xs text-slate-600">
-            Operational report covering requests, trips, fuel, maintenance, and compliance watch.
+          <label className="flex items-center gap-2 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring">
+            <span className="whitespace-nowrap font-medium">Driver</span>
+            <select
+              className="w-full border-0 bg-transparent p-0 text-xs font-semibold text-slate-800 outline-none"
+              onChange={(event) => setSelectedDriverId(event.target.value)}
+              value={selectedDriverId}
+            >
+              <option value="">All Drivers</option>
+              {driverOptions.map((driver) => (
+                <option key={driver.id} value={driver.id}>
+                  {driver.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-xs text-slate-600">
+            {selectedDriverName ? (
+              <span>
+                Filtered by driver: <strong className="font-semibold text-teal-900">{selectedDriverName}</strong>
+              </span>
+            ) : (
+              <span>Operational report covering requests, trips, fuel, maintenance, and compliance watch.</span>
+            )}
           </div>
-          <button
-            className="rounded-xl border border-teal-200 px-3 py-2 text-xs font-medium text-teal-800"
-            onClick={() => loadReports()}
-            type="button"
-          >
-            Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            {selectedDriverId && (
+              <button
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-100"
+                onClick={() => setSelectedDriverId('')}
+                type="button"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              className="rounded-xl border border-teal-200 px-3 py-2 text-xs font-semibold text-teal-800 transition hover:bg-teal-50"
+              onClick={() => loadReports()}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
         </div>
       </article>
 
@@ -230,25 +321,41 @@ function ReportsPage({ currentUser }: { currentUser: AuthUser }) {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <article className="rounded-2xl border border-cyan-100 bg-cyan-50/60 p-4">
-          <p className="text-xs uppercase tracking-wide text-cyan-700">Requests in Range</p>
+          <p className="text-xs uppercase tracking-wide text-cyan-700">
+            {selectedDriverId ? 'Driver Requests' : 'Requests in Range'}
+          </p>
           <p className="mt-2 text-3xl font-semibold text-cyan-900">{loading ? '--' : filteredRequests.length}</p>
         </article>
         <article className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
-          <p className="text-xs uppercase tracking-wide text-emerald-700">Completed Trips</p>
+          <p className="text-xs uppercase tracking-wide text-emerald-700">
+            {selectedDriverId ? 'Completed by Driver' : 'Completed Trips'}
+          </p>
           <p className="mt-2 text-3xl font-semibold text-emerald-900">
-            {loading ? '--' : tripLogs.filter((item) => item.status === 'completed').length}
+            {loading ? '--' : filteredTripLogs.filter((item) => item.status === 'completed').length}
           </p>
         </article>
         <article className="rounded-2xl border border-amber-100 bg-amber-50/60 p-4">
-          <p className="text-xs uppercase tracking-wide text-amber-700">Fuel Cost</p>
+          <p className="text-xs uppercase tracking-wide text-amber-700">
+            {selectedDriverId ? 'Distance Driven (km)' : 'Fuel Cost'}
+          </p>
           <p className="mt-2 text-3xl font-semibold text-amber-900">
-            {loading ? '--' : formatMoney(filteredFuel.reduce((sum, item) => sum + Number(item.total_cost ?? 0), 0))}
+            {loading
+              ? '--'
+              : selectedDriverId
+                ? filteredTripLogs.reduce((sum, item) => sum + Number(item.distance_km ?? 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                : `₱${formatMoney(filteredFuel.reduce((sum, item) => sum + Number(item.total_cost ?? 0), 0))}`}
           </p>
         </article>
         <article className="rounded-2xl border border-rose-100 bg-rose-50/60 p-4">
-          <p className="text-xs uppercase tracking-wide text-rose-700">Maintenance Cost</p>
+          <p className="text-xs uppercase tracking-wide text-rose-700">
+            {selectedDriverId ? 'Trip Fuel (Liters)' : 'Maintenance Cost'}
+          </p>
           <p className="mt-2 text-3xl font-semibold text-rose-900">
-            {loading ? '--' : formatMoney(filteredMaintenance.reduce((sum, item) => sum + Number(item.cost ?? 0), 0))}
+            {loading
+              ? '--'
+              : selectedDriverId
+                ? `${filteredTripLogs.reduce((sum, item) => sum + Number(item.fuel_used_liters ?? 0), 0).toFixed(2)} L`
+                : `₱${formatMoney(filteredMaintenance.reduce((sum, item) => sum + Number(item.cost ?? 0), 0))}`}
           </p>
         </article>
       </div>

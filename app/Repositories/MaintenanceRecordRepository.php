@@ -38,7 +38,7 @@ class MaintenanceRecordRepository extends BaseRepository
         $sql = 'SELECT mr.id, mr.vehicle_id, v.vehicle_code, CONCAT(v.make, " ", v.model) AS vehicle_name,
                        mr.recorded_by, CONCAT(u.first_name, " ", u.last_name) AS recorded_by_name,
                        mr.maintenance_type, mr.description, mr.vendor, mr.service_date, mr.odometer_km, mr.cost,
-                       mr.next_service_date, mr.status, mr.created_at, mr.updated_at
+                       mr.next_service_date, mr.next_service_odometer_km, mr.status, mr.created_at, mr.updated_at
                 FROM maintenance_records mr
                 INNER JOIN vehicles v ON v.id = mr.vehicle_id
                 LEFT JOIN users u ON u.id = mr.recorded_by
@@ -61,7 +61,7 @@ class MaintenanceRecordRepository extends BaseRepository
         $sql = 'SELECT mr.id, mr.vehicle_id, v.vehicle_code, CONCAT(v.make, " ", v.model) AS vehicle_name,
                        mr.recorded_by, CONCAT(u.first_name, " ", u.last_name) AS recorded_by_name,
                        mr.maintenance_type, mr.description, mr.vendor, mr.service_date, mr.odometer_km, mr.cost,
-                       mr.next_service_date, mr.status, mr.created_at, mr.updated_at
+                       mr.next_service_date, mr.next_service_odometer_km, mr.status, mr.created_at, mr.updated_at
                 FROM maintenance_records mr
                 INNER JOIN vehicles v ON v.id = mr.vehicle_id
                 LEFT JOIN users u ON u.id = mr.recorded_by
@@ -87,10 +87,10 @@ class MaintenanceRecordRepository extends BaseRepository
             $statement = $this->db->prepare(
                 'INSERT INTO maintenance_records (
                     vehicle_id, recorded_by, maintenance_type, description, vendor, service_date,
-                    odometer_km, cost, next_service_date, status
+                    odometer_km, cost, next_service_date, next_service_odometer_km, status
                  ) VALUES (
                     :vehicle_id, :recorded_by, :maintenance_type, :description, :vendor, :service_date,
-                    :odometer_km, :cost, :next_service_date, :status
+                    :odometer_km, :cost, :next_service_date, :next_service_odometer_km, :status
                  )'
             );
             $this->bindPayload($statement, $input);
@@ -134,6 +134,7 @@ class MaintenanceRecordRepository extends BaseRepository
                      odometer_km = :odometer_km,
                      cost = :cost,
                      next_service_date = :next_service_date,
+                     next_service_odometer_km = :next_service_odometer_km,
                      status = :status,
                      updated_at = CURRENT_TIMESTAMP
                  WHERE id = :id'
@@ -205,6 +206,7 @@ class MaintenanceRecordRepository extends BaseRepository
         $statement->bindValue(':odometer_km', $input['odometer_km'], $input['odometer_km'] === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
         $statement->bindValue(':cost', $input['cost'], $input['cost'] === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
         $statement->bindValue(':next_service_date', $input['next_service_date'], $input['next_service_date'] === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+        $statement->bindValue(':next_service_odometer_km', $input['next_service_odometer_km'] ?? null, ($input['next_service_odometer_km'] ?? null) === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
         $statement->bindValue(':status', $input['status']);
     }
 

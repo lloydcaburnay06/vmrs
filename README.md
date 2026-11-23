@@ -25,6 +25,12 @@ Stack implemented:
 
 If you cannot change vhost root, access via `/vmrs/public/admin`.
 
+## Production configuration
+1. Copy `.env.example` to your local environment file or set the equivalent environment variables in Apache/FPM.
+2. Set `VMRS_DB_HOST`, `VMRS_DB_PORT`, `VMRS_DB_NAME`, `VMRS_DB_USER`, and `VMRS_DB_PASSWORD`.
+3. Set `VMRS_ENV=production` outside local development.
+4. Set `VMRS_API_BASE_URL` and `VITE_API_BASE_URL` if the API is mounted under a custom path.
+
 ## Frontend development
 - `npm install`
 - `npm run dev`
@@ -45,7 +51,7 @@ The frontend also retries API requests against `/public/api/...` automatically w
 - New travel flow migration (existing DBs): `php database/run_sql.php database/migrate_add_travel_request_flow.sql`
 
 ## Seeded login users
-Password for all seeded users: `password123`
+The seed files include demo accounts for local setup only. Change every seed password before using the app with real data.
 - `admin@vmrs.local`
 - `manager@vmrs.local`
 - `driver1@vmrs.local`
@@ -117,6 +123,11 @@ Greedy generator rules:
 - `start_at` (required, format `YYYY-MM-DD HH:MM:SS`)
 - `end_at` (required, format `YYYY-MM-DD HH:MM:SS`)
 - `exclude_id` (optional, for update scenarios)
+
+## Security notes
+- Authenticated state-changing requests now require a CSRF token, and the frontend sends it automatically.
+- Login attempts are rate limited to slow down brute-force attacks.
+- API error details are hidden in production by default.
 
 ## Next extension points
 - Add create/update repositories and API endpoints for full CRUD.

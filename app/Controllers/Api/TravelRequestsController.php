@@ -6,6 +6,7 @@ namespace App\Controllers\Api;
 
 use App\Core\Response;
 use App\Repositories\DriverRepository;
+use App\Repositories\DriverWorkScheduleRepository;
 use App\Repositories\TravelRequestRepository;
 use App\Repositories\VehicleRepository;
 use App\Services\AuditLogger;
@@ -18,6 +19,7 @@ class TravelRequestsController
     public function __construct(
         private readonly TravelRequestRepository $travelRequestRepository,
         private readonly DriverRepository $driverRepository,
+        private readonly DriverWorkScheduleRepository $driverWorkScheduleRepository,
         private readonly VehicleRepository $vehicleRepository,
         private readonly AuditLogger $auditLogger,
     ) {
@@ -29,6 +31,14 @@ class TravelRequestsController
         $userId = (int) ($authUser['id'] ?? 0);
 
         Response::json(['data' => $this->travelRequestRepository->allForRole($role, $userId)]);
+    }
+
+    public function pendingCount(array $authUser): void
+    {
+        $role = (string) ($authUser['role'] ?? '');
+        $userId = (int) ($authUser['id'] ?? 0);
+
+        Response::json(['count' => $this->travelRequestRepository->countPendingForRole($role, $userId)]);
     }
 
     public function show(int $id, array $authUser): void
@@ -341,6 +351,76 @@ class TravelRequestsController
         Response::json(['data' => $this->travelRequestRepository->findById($id)]);
     }
 
+    public function updateScheduleWindow(int $id, array $authUser): void
+    {
+        if (!$this->isAdmin($authUser)) {
+            Response::json(['error' => 'Only admin can update travel dates'], 403);
+            return;
+        }
+
+        $request = $this->travelRequestRepository->findById($id);
+
+        if (!$request) {
+            Response::json(['error' => 'Travel request not found'], 404);
+            return;
+        }
+
+        if (!in_array((string) ($request['status'] ?? ''), ['pending', 'approved'], true)) {
+            Response::json(['error' => 'Only pending or approved requests can have their dates updated'], 409);
+            return;
+        }
+
+        $input = $this->readJsonInput();
+        $startAt = isset($input['start_at']) ? trim((string) $input['start_at']) : '';
+        $endAt = isset($input['end_at']) ? trim((string) $input['end_at']) : '';
+
+        if ($startAt === '' || $endAt === '') {
+            Response::json(['error' => 'start_at and end_at are required'], 422);
+            return;
+        }
+
+        if (!$this->isDateTime($startAt) || !$this->isDateTime($endAt)) {
+            Response::json(['error' => 'start_at and end_at must be YYYY-MM-DD HH:MM:SS'], 422);
+            return;
+        }
+
+        if (strtotime($endAt) <= strtotime($startAt)) {
+            Response::json(['error' => 'end_at must be later than start_at'], 422);
+            return;
+        }
+
+        $vehicleId = (int) $request['vehicle_id'];
+        if ($vehicleId <= 0 || !$this->vehicleRepository->exists($vehicleId)) {
+            Response::json(['error' => 'Assigned vehicle was not found'], 422);
+            return;
+        }
+
+        if ($this->travelRequestRepository->hasConflictForApprovedActive($vehicleId, $startAt, $endAt, $id)) {
+            Response::json(['error' => 'Vehicle schedule conflict with another approved/active request'], 409);
+            return;
+        }
+
+        $driverId = isset($request['assigned_driver_id']) ? (int) $request['assigned_driver_id'] : null;
+        if ($driverId !== null && $driverId > 0 && $this->travelRequestRepository->hasDriverConflictForApprovedActive($driverId, $startAt, $endAt, $id)) {
+            Response::json(['error' => 'Driver schedule conflict with another approved/active request'], 409);
+            return;
+        }
+
+        $updated = $this->travelRequestRepository->updateScheduleWindow($id, $startAt, $endAt);
+
+        if (!$updated) {
+            Response::json(['error' => 'Date window could not be updated'], 409);
+            return;
+        }
+
+        $this->auditLogger->record($authUser, 'travel_request.schedule_updated', 'travel_request', $id, [
+            'start_at' => $startAt,
+            'end_at' => $endAt,
+        ]);
+
+        Response::json(['data' => $this->travelRequestRepository->findById($id)]);
+    }
+
     public function managerCancelApproved(int $id, array $authUser): void
     {
         if (!$this->isAdmin($authUser)) {
@@ -377,6 +457,57 @@ class TravelRequestsController
         }
 
         Response::json(['data' => $this->driverRepository->options()]);
+    }
+
+    public function availableDrivers(array $authUser): void
+    {
+        if (!$this->isAdmin($authUser)) {
+            Response::json(['error' => 'Only admin can load available drivers'], 403);
+            return;
+        }
+
+        $startAt = isset($_GET['start_at']) ? trim((string) $_GET['start_at']) : '';
+        $endAt = isset($_GET['end_at']) ? trim((string) $_GET['end_at']) : '';
+        $excludeRequestId = isset($_GET['exclude_request_id']) ? (int) $_GET['exclude_request_id'] : null;
+
+        if ($startAt === '' || $endAt === '') {
+            Response::json(['error' => 'start_at and end_at are required query params'], 422);
+            return;
+        }
+
+        if (!$this->isDateTime($startAt) || !$this->isDateTime($endAt)) {
+            Response::json(['error' => 'start_at and end_at must be valid DATETIME values (YYYY-MM-DD HH:MM:SS)'], 422);
+            return;
+        }
+
+        if (strtotime($endAt) <= strtotime($startAt)) {
+            Response::json(['error' => 'end_at must be later than start_at'], 422);
+            return;
+        }
+
+        if ($excludeRequestId !== null && $excludeRequestId <= 0) {
+            Response::json(['error' => 'exclude_request_id must be a positive integer'], 422);
+            return;
+        }
+
+        $availableDrivers = [];
+        foreach ($this->driverRepository->options() as $candidate) {
+            $driverId = (int) ($candidate['id'] ?? 0);
+            if ($driverId <= 0) {
+                continue;
+            }
+
+            if ($this->travelRequestRepository->hasDriverConflictForApprovedActive($driverId, $startAt, $endAt, $excludeRequestId)) {
+                continue;
+            }
+
+            $availableDrivers[] = [
+                'id' => $driverId,
+                'name' => (string) ($candidate['name'] ?? $candidate['driver_name'] ?? ''),
+            ];
+        }
+
+        Response::json(['data' => $availableDrivers]);
     }
 
     public function calendar(array $authUser): void
@@ -493,6 +624,16 @@ class TravelRequestsController
                 if (!is_string($name) || trim($name) === '') {
                     return sprintf('passenger_names[%d] is required', $index);
                 }
+            }
+        }
+
+        $vehicle = $this->vehicleRepository->find((int) $input['vehicle_id']);
+        if ($vehicle !== null && $vehicle->service_type === 'ambulance') {
+            if ($passengerCount < 1) {
+                return 'Ambulance travel requests require at least 1 passenger (the patient).';
+            }
+            if (!isset($passengerNames[0]) || trim((string) $passengerNames[0]) === '') {
+                return 'The patient name is required as the first passenger for ambulance travel requests.';
             }
         }
 

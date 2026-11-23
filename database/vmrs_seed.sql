@@ -3,6 +3,19 @@ SET time_zone = '+00:00';
 
 START TRANSACTION;
 
+INSERT INTO units (name) VALUES
+    ('NSO'), ('OMCC'), ('CMPS'), ('Pharmacy'), ('HFMS'),
+    ('OFMO'), ('OCAO'), ('Procurement'), ('PET'), ('MSW'),
+    ('HDU'), ('ICU'), ('OR'), ('ER'), ('DR'),
+    ('Blood Bank'), ('Laboratory'), ('OPD'), ('HRMO'), ('QIIPCPS'),
+    ('PHU'), ('Legal Office'), ('AHYS'), ('HIMS'), ('IMISS'),
+    ('FINANCE'), ('BILLING AND CLAIMS'), ('BUDGET'), ('CASH OPERATIONS'), ('TB DOTS'),
+    ('Security Department'), ('NDS'), ('HESU'), ('HEDMU'), ('STATIONS'),
+    ('NICU'), ('RTU'), ('RADIOLOGY'), ('HACTU'), ('PT REHAB'),
+    ('DENTAL'), ('Accounting'), ('MMO'), ('Family Planning'), ('CSR'),
+    ('ISOL'), ('TCIM'), ('PACD'), ('Geriatric'), ('BUCAS')
+ON DUPLICATE KEY UPDATE name = VALUES(name);
+
 INSERT INTO locations (name, address_line, city, state, postal_code, is_active)
 VALUES
     ('Main Garage', '120 Fleet Ave', 'Quezon City', 'NCR', '1100', 1),

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers\Api;
 
 use App\Core\Response;
+use App\Repositories\UnitRepository;
 use App\Repositories\UserRepository;
 use App\Services\AuditLogger;
 use PDOException;
@@ -14,6 +15,7 @@ class UsersController
     public function __construct(
         private readonly UserRepository $userRepository,
         private readonly AuditLogger $auditLogger,
+        private readonly ?UnitRepository $unitRepository = null,
     )
     {
     }
@@ -45,6 +47,12 @@ class UsersController
             return;
         }
 
+        $unitId = isset($input['unit_id']) && is_numeric($input['unit_id']) && (int) $input['unit_id'] > 0 ? (int) $input['unit_id'] : null;
+        $otherUnit = isset($input['other_unit']) ? trim((string) $input['other_unit']) : '';
+        if ($otherUnit !== '' && $this->unitRepository !== null) {
+            $unitId = $this->unitRepository->findOrCreateByName($otherUnit);
+        }
+
         $payload = [
             'role_id' => (int) $input['role_id'],
             'employee_no' => $this->nullableString($input['employee_no'] ?? null),
@@ -53,6 +61,7 @@ class UsersController
             'email' => strtolower(trim((string) $input['email'])),
             'password_hash' => password_hash((string) $input['password'], PASSWORD_BCRYPT),
             'phone' => $this->nullableString($input['phone'] ?? null),
+            'unit_id' => $unitId,
             'status' => (string) $input['status'],
         ];
 
@@ -71,6 +80,7 @@ class UsersController
         $this->auditLogger->record($this->authUser(), 'user.created', 'user', $id, [
             'email' => $payload['email'],
             'role_id' => $payload['role_id'],
+            'unit_id' => $payload['unit_id'],
             'status' => $payload['status'],
         ]);
         Response::json(['data' => $created], 201);
@@ -93,6 +103,12 @@ class UsersController
             return;
         }
 
+        $unitId = isset($input['unit_id']) && is_numeric($input['unit_id']) && (int) $input['unit_id'] > 0 ? (int) $input['unit_id'] : null;
+        $otherUnit = isset($input['other_unit']) ? trim((string) $input['other_unit']) : '';
+        if ($otherUnit !== '' && $this->unitRepository !== null) {
+            $unitId = $this->unitRepository->findOrCreateByName($otherUnit);
+        }
+
         $payload = [
             'role_id' => (int) $input['role_id'],
             'employee_no' => $this->nullableString($input['employee_no'] ?? null),
@@ -100,6 +116,7 @@ class UsersController
             'last_name' => trim((string) $input['last_name']),
             'email' => strtolower(trim((string) $input['email'])),
             'phone' => $this->nullableString($input['phone'] ?? null),
+            'unit_id' => $unitId,
             'status' => (string) $input['status'],
         ];
 
@@ -122,6 +139,7 @@ class UsersController
         $this->auditLogger->record($this->authUser(), 'user.updated', 'user', $id, [
             'email' => $payload['email'],
             'role_id' => $payload['role_id'],
+            'unit_id' => $payload['unit_id'],
             'status' => $payload['status'],
         ]);
         Response::json(['data' => $updated]);

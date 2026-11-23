@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import FormModal from '../components/FormModal'
 import Pagination from '../components/Pagination'
 import { apiBasePrefix } from '../config'
 import type { CalendarTravelItem } from '../types'
@@ -55,14 +56,31 @@ function CalendarPage() {
     return `${y}-${m}-${d}`
   }
 
+  const getDateKeysInRange = (startAt: string, endAt: string) => {
+    const startKey = startAt.slice(0, 10)
+    const endKey = endAt.slice(0, 10)
+    const keys: string[] = []
+
+    const cursor = new Date(`${startKey}T00:00:00`)
+    const lastDate = new Date(`${endKey}T00:00:00`)
+
+    while (cursor <= lastDate) {
+      keys.push(toDateKey(cursor))
+      cursor.setDate(cursor.getDate() + 1)
+    }
+
+    return keys
+  }
+
   const entryBuckets = useMemo(() => {
     const bucket = new Map<string, CalendarTravelItem[]>()
 
     for (const entry of entries) {
-      const dateKey = entry.start_at.slice(0, 10)
-      const list = bucket.get(dateKey) ?? []
-      list.push(entry)
-      bucket.set(dateKey, list)
+      for (const dateKey of getDateKeysInRange(entry.start_at, entry.end_at)) {
+        const list = bucket.get(dateKey) ?? []
+        list.push(entry)
+        bucket.set(dateKey, list)
+      }
     }
 
     return bucket
@@ -145,13 +163,37 @@ function CalendarPage() {
                 >
                   <p className="mb-1 text-xs font-semibold text-slate-700">{cell.dayNumber}</p>
                   <div className="space-y-1">
-                    {cell.dayEntries.slice(0, 3).map((entry) => (
-                      <div className="rounded-md bg-emerald-100 px-2 py-1 text-[11px] text-emerald-800" key={entry.id}>
-                        <p className="font-semibold">{entry.vehicle_code}</p>
-                        <p>{entry.destination ?? '-'}</p>
-                        <p>{entry.driver_name ?? '-'}</p>
-                      </div>
-                    ))}
+                    {cell.dayEntries.slice(0, 3).map((entry) => {
+                      const isAmbulance = entry.service_type === 'ambulance'
+                      const patientName = entry.passenger_names?.[0]
+
+                      return (
+                        <div
+                          className={`rounded-md px-2 py-1 text-[11px] ${
+                            isAmbulance
+                              ? 'border border-rose-200 bg-rose-50 text-rose-900'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                          key={entry.id}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="font-semibold truncate">{entry.vehicle_code}</p>
+                            {isAmbulance ? (
+                              <span className="shrink-0 rounded bg-rose-200/80 px-1 py-0.2 text-[9px] font-bold uppercase tracking-wider text-rose-800">
+                                Amb
+                              </span>
+                            ) : null}
+                          </div>
+                          {isAmbulance ? (
+                            <p className="font-semibold text-rose-800 truncate">
+                              Patient: <span className="font-normal">{patientName || 'Unspecified'}</span>
+                            </p>
+                          ) : null}
+                          <p className="truncate">{entry.destination ?? '-'}</p>
+                          <p className="truncate">{entry.driver_name ?? '-'}</p>
+                        </div>
+                      )
+                    })}
                     {cell.dayEntries.length > 3 ? (
                       <p className="text-[11px] font-medium text-slate-500">+{cell.dayEntries.length - 3} more</p>
                     ) : null}
@@ -166,45 +208,88 @@ function CalendarPage() {
 
       </article>
 
-      {!loading && selectedDateKey ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-          onClick={() => setSelectedDateKey(null)}
-        >
-          <div
-            className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-teal-100 bg-white p-4 md:p-5"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <h4 className="text-sm font-semibold text-slate-900">Schedule Details: {selectedDateLabel}</h4>
-              <button
-                className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800"
-                onClick={() => setSelectedDateKey(null)}
-                type="button"
-              >
-                Close
-              </button>
-            </div>
+      <FormModal
+        maxWidthClass="max-w-2xl"
+        onClose={() => setSelectedDateKey(null)}
+        open={!loading && selectedDateKey !== null}
+        subtitle="All hospital transport reservations and assignments scheduled on this date."
+        title={`Schedule Details: ${selectedDateLabel}`}
+      >
+        {selectedEntries.length === 0 ? (
+          <div className="py-8 text-center">
+            <p className="text-sm font-medium text-slate-500">No schedules recorded for this date.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pagedSelectedEntries.map((entry) => {
+              const isAmbulance = entry.service_type === 'ambulance'
+              const patientName = entry.passenger_names?.[0]
+              const otherPassengers = entry.passenger_names && entry.passenger_names.length > 1
+                ? entry.passenger_names.slice(1)
+                : []
 
-            {selectedEntries.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-600">No schedules for this date.</p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {pagedSelectedEntries.map((entry) => (
-                  <div className="rounded-lg border border-teal-100 bg-white p-2" key={`detail-${entry.id}`}>
-                    <p className="text-sm font-semibold text-slate-900">{entry.vehicle_code} ({entry.vehicle_name})</p>
-                    <p className="text-xs text-slate-700">{formatDateRange(entry.start_at, entry.end_at)}</p>
-                    <p className="text-xs text-slate-700">Purpose: {entry.purpose}</p>
-                    <p className="text-xs text-slate-700">Destination: {entry.destination ?? '-'}</p>
-                    <p className="text-xs text-slate-700">Requester: {entry.requester_name}</p>
-                    <p className="text-xs text-slate-700">Driver: {entry.driver_name ?? '-'}</p>
-                    <p className="text-xs text-slate-700">Pickup: {entry.pickup_location_name ?? '-'}</p>
-                    <p className="text-xs text-slate-700">Dropoff: {entry.dropoff_location_name ?? '-'}</p>
+              return (
+                <div
+                  className={`rounded-2xl border p-3.5 space-y-2 ${
+                    isAmbulance
+                      ? 'border-rose-200 bg-rose-50/40'
+                      : 'border-teal-100/80 bg-teal-50/40'
+                  }`}
+                  key={`detail-${entry.id}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900">{entry.vehicle_code} ({entry.vehicle_name})</p>
+                      {isAmbulance ? (
+                        <span className="rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-800">
+                          Ambulance
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      entry.status === 'active'
+                        ? 'bg-blue-100 text-blue-800'
+                        : entry.status === 'completed'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-teal-100 text-teal-800'
+                    }`}>
+                      {entry.status === 'active' ? 'In Transit' : entry.status === 'completed' ? 'Completed' : 'Approved'}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-            <div className="mt-3">
+
+                  <p className="text-xs font-medium text-teal-900">{formatDateRange(entry.start_at, entry.end_at)}</p>
+
+                  {isAmbulance ? (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs space-y-1">
+                      <p className="font-bold text-rose-900 text-sm">
+                        Patient: <span className="font-semibold text-rose-800">{patientName || 'Unspecified'}</span>
+                      </p>
+                      {otherPassengers.length > 0 ? (
+                        <p className="text-slate-700 pt-1 border-t border-rose-200/60">
+                          <span className="font-semibold text-slate-600">Accompanying Staff / Relatives:</span>{' '}
+                          {otherPassengers.join(', ')}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="grid grid-cols-1 gap-1 text-xs text-slate-700 sm:grid-cols-2 pt-1 border-t border-teal-100/50">
+                    <p><span className="font-semibold text-slate-600">Purpose:</span> {entry.purpose}</p>
+                    <p><span className="font-semibold text-slate-600">Destination:</span> {entry.destination ?? '-'}</p>
+                    <p><span className="font-semibold text-slate-600">Requester:</span> {entry.requester_name}</p>
+                    <p><span className="font-semibold text-slate-600">Driver:</span> {entry.driver_name ?? '-'}</p>
+                    <p><span className="font-semibold text-slate-600">Pickup:</span> {entry.pickup_location_name ?? '-'}</p>
+                    <p><span className="font-semibold text-slate-600">Dropoff:</span> {entry.dropoff_location_name ?? '-'}</p>
+                    {!isAmbulance && entry.passenger_names && entry.passenger_names.length > 0 ? (
+                      <p className="sm:col-span-2">
+                        <span className="font-semibold text-slate-600">Passengers:</span> {entry.passenger_names.join(', ')}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+            <div className="pt-2">
               <Pagination
                 currentPage={detailPage}
                 onPageChange={setDetailPage}
@@ -213,12 +298,12 @@ function CalendarPage() {
               />
             </div>
           </div>
-        </div>
-      ) : null}
+        )}
+      </FormModal>
     </div>
   )
 }
 
-
 export default CalendarPage
+
 

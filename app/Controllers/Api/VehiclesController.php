@@ -37,6 +37,53 @@ class VehiclesController
         Response::json(['data' => $vehicle]);
     }
 
+    /**
+     * @param array<string, mixed> $authUser
+     */
+    public function profile(array $authUser): void
+    {
+        $userId = (int) ($authUser['id'] ?? 0);
+
+        if ($userId <= 0) {
+            Response::json(['error' => 'Unauthorized'], 401);
+            return;
+        }
+
+        $targetVehicleId = null;
+
+        if (isset($_GET['id']) && (int) $_GET['id'] > 0) {
+            $targetVehicleId = (int) $_GET['id'];
+        } elseif (isset($_GET['code']) && trim((string) $_GET['code']) !== '') {
+            $found = $this->vehicleRepository->findByCode(trim((string) $_GET['code']));
+            if ($found) {
+                $targetVehicleId = (int) $found['id'];
+            }
+        }
+
+        if ($targetVehicleId === null) {
+            $options = $this->vehicleRepository->options();
+            if (!empty($options)) {
+                $targetVehicleId = (int) $options[0]['id'];
+            }
+        }
+
+        if ($targetVehicleId === null) {
+            Response::json(['error' => 'No vehicles available in fleet'], 404);
+            return;
+        }
+
+        $profileData = $this->vehicleRepository->getProfileWithAnalytics($targetVehicleId);
+
+        if (!$profileData) {
+            Response::json(['error' => 'Vehicle profile not found'], 404);
+            return;
+        }
+
+        $profileData['vehicle_options'] = $this->vehicleRepository->options();
+
+        Response::json(['data' => $profileData]);
+    }
+
     public function store(): void
     {
         $input = $this->readJsonInput();

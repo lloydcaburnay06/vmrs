@@ -172,13 +172,64 @@ function VehicleTypesPage({ currentUser }: { currentUser: AuthUser }) {
     </section>
   ) : (
     <div className="space-y-5">
-      <FormModal onClose={resetForm} open={showForm} title={editingId ? `Edit Vehicle Type #${editingId}` : 'Create Vehicle Type'}>
-        <form className="grid grid-cols-1 gap-3" onSubmit={submitForm}>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))} placeholder="Type name" required value={form.name} />
-          <textarea className="min-h-28 rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} placeholder="Description" value={form.description} />
-          <div>
-            <button className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">
-              {saving ? 'Saving...' : editingId ? 'Update Vehicle Type' : 'Create Vehicle Type'}
+      <FormModal
+        maxWidthClass="max-w-2xl"
+        onClose={resetForm}
+        open={showForm}
+        subtitle={editingId ? 'Modify vehicle classification category and descriptive purpose.' : 'Define a new vehicle classification (e.g., Type 1 Ambulance, Van, Sedan, Utility Truck).' }
+        title={editingId ? `Edit Vehicle Type #${editingId}` : 'Create Vehicle Type'}
+      >
+        <form className="space-y-5" onSubmit={submitForm}>
+          <div className="space-y-4">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Category / Classification Name <span className="text-rose-500">*</span></span>
+              <input
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+                placeholder="e.g. Type 1 Emergency Ambulance"
+                required
+                value={form.name}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+              <span>Description / Purpose</span>
+              <textarea
+                className="min-h-28 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
+                placeholder="Describe intended medical, logistical, or administrative roles for this vehicle type."
+                value={form.description}
+              />
+            </label>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
+              disabled={saving}
+              type="submit"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Saving...</span>
+                </>
+              ) : editingId ? (
+                'Update Vehicle Type'
+              ) : (
+                'Create Vehicle Type'
+              )}
             </button>
           </div>
         </form>

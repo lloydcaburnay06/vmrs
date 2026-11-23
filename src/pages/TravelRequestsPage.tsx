@@ -4,8 +4,7 @@ import FormModal from '../components/FormModal'
 import Pagination from '../components/Pagination'
 import { apiBasePrefix } from '../config'
 import type { AuthUser, ManagedVehicle, TravelRequestItem, VehicleOption } from '../types'
-import { formatDate, formatDateRange, formatDateTime } from '../utils/dateTime'
-import brandLogo from '../assets/brand-logo-ui.png'
+import { formatDateRange } from '../utils/dateTime'
 
 const createEmptyRequestForm = () => ({
   vehicle_id: '',
@@ -42,20 +41,49 @@ const buildVehicleGroups = (vehicleList: ManagedVehicle[]) => {
     .filter((group) => group.items.length > 0)
 }
 
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
+const mergeSelectedVehicle = (
+  vehicleList: ManagedVehicle[],
+  selectedVehicle: ManagedVehicle | null,
+) => {
+  if (selectedVehicle === null) {
+    return vehicleList
+  }
 
-function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
+  return vehicleList.some((vehicle) => vehicle.id === selectedVehicle.id)
+    ? vehicleList
+    : [selectedVehicle, ...vehicleList]
+}
+
+const mergeSelectedDriver = (
+  driverList: VehicleOption[],
+  selectedDriver: VehicleOption | null,
+) => {
+  if (selectedDriver === null) {
+    return driverList
+  }
+
+  return driverList.some((driver) => driver.id === selectedDriver.id)
+    ? driverList
+    : [selectedDriver, ...driverList]
+}
+
+const notifyPendingChange = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vmrs:refresh-pending-count'))
+  }
+}
+
+function TravelRequestsPage({
+  currentUser,
+  mode = 'active_only',
+}: {
+  currentUser: AuthUser
+  mode?: 'active_only' | 'all'
+}) {
   const [requests, setRequests] = useState<TravelRequestItem[]>([])
   const [vehicles, setVehicles] = useState<ManagedVehicle[]>([])
   const [availableVehicles, setAvailableVehicles] = useState<ManagedVehicle[]>([])
   const [locations, setLocations] = useState<VehicleOption[]>([])
-  const [drivers, setDrivers] = useState<VehicleOption[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [availableVehiclesLoading, setAvailableVehiclesLoading] = useState(false)
@@ -67,15 +95,23 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
   const [cancelApprovedReason, setCancelApprovedReason] = useState('')
   const [approvalVehicleId, setApprovalVehicleId] = useState('')
   const [approvalDriverId, setApprovalDriverId] = useState('')
+  const [adminStartAt, setAdminStartAt] = useState('')
+  const [adminEndAt, setAdminEndAt] = useState('')
+  const [adminScheduleSaving, setAdminScheduleSaving] = useState(false)
   const [approvalAvailableVehicles, setApprovalAvailableVehicles] = useState<ManagedVehicle[]>([])
   const [approvalAvailableVehiclesLoading, setApprovalAvailableVehiclesLoading] = useState(false)
   const [approvalAvailableVehiclesError, setApprovalAvailableVehiclesError] = useState('')
+  const [approvalAvailableDrivers, setApprovalAvailableDrivers] = useState<VehicleOption[]>([])
+  const [approvalAvailableDriversLoading, setApprovalAvailableDriversLoading] = useState(false)
+  const [approvalAvailableDriversError, setApprovalAvailableDriversError] = useState('')
   const [statusTab, setStatusTab] = useState<'all' | TravelRequestItem['status']>('all')
-  const [filterRequesterId, setFilterRequesterId] = useState('')
+  const [filterUnitId, setFilterUnitId] = useState('')
   const [filterVehicleId, setFilterVehicleId] = useState('')
-  const [filterTravelDate, setFilterTravelDate] = useState('')
+  const [filterStartDate, setFilterStartDate] = useState('')
+  const [filterEndDate, setFilterEndDate] = useState('')
   const [filterDriverId, setFilterDriverId] = useState('')
   const [filterReference, setFilterReference] = useState('')
+  const [unitList, setUnitList] = useState<Array<{ id: number; name: string }>>([])
   const [currentPage, setCurrentPage] = useState(1)
   const [showRequesterForm, setShowRequesterForm] = useState(false)
   const [form, setForm] = useState(createEmptyRequestForm)
@@ -90,63 +126,107 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
   const selectedRequest = selectedRequestId !== null
     ? requests.find((item) => item.id === selectedRequestId) ?? null
     : null
-  const statusTabs: Array<{ key: 'all' | TravelRequestItem['status']; label: string }> = [
-    { key: 'all', label: 'All' },
-    { key: 'pending', label: 'Pending' },
-    { key: 'approved', label: 'Approved' },
-    { key: 'active', label: 'Active' },
-    { key: 'completed', label: 'Completed' },
-    { key: 'rejected', label: 'Rejected' },
-    { key: 'cancelled', label: 'Cancelled' },
-    { key: 'no_show', label: 'No Show' },
-  ]
-  const requesterOptions = useMemo(
-    () =>
-      Array.from(
-        new Map(
-          requests.map((item) => [item.requester_id, item.requester_name]),
-        ).entries(),
-      )
-        .map(([id, name]) => ({ id, name }))
-        .sort((left, right) => left.name.localeCompare(right.name)),
-    [requests],
-  )
+
+  const baseRequests = useMemo(() => {
+    if (mode === 'active_only') {
+      return requests.filter((item) => ['pending', 'approved', 'active'].includes(item.status))
+    }
+    return requests
+  }, [mode, requests])
+
+  const statusTabs: Array<{ key: 'all' | TravelRequestItem['status']; label: string }> = useMemo(() => {
+    if (mode === 'active_only') {
+      return [
+        { key: 'all', label: 'All Active' },
+        { key: 'pending', label: 'Pending' },
+        { key: 'approved', label: 'Approved' },
+        { key: 'active', label: 'Active' },
+      ]
+    }
+    return [
+      { key: 'all', label: 'All' },
+      { key: 'pending', label: 'Pending' },
+      { key: 'approved', label: 'Approved' },
+      { key: 'active', label: 'Active' },
+      { key: 'completed', label: 'Completed' },
+      { key: 'rejected', label: 'Rejected' },
+      { key: 'cancelled', label: 'Cancelled' },
+      { key: 'no_show', label: 'No Show' },
+    ]
+  }, [mode])
+
+  const unitOptions = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>()
+    for (const u of unitList) {
+      map.set(String(u.id), { id: String(u.id), name: u.name })
+    }
+    for (const r of baseRequests) {
+      if (r.requester_unit_id && r.requester_unit_name) {
+        map.set(String(r.requester_unit_id), { id: String(r.requester_unit_id), name: r.requester_unit_name })
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
+  }, [unitList, baseRequests])
 
   const driverOptions = useMemo(
     () =>
       Array.from(
         new Map(
-          requests
+          baseRequests
             .filter((item) => item.assigned_driver_id !== null && item.driver_name)
             .map((item) => [item.assigned_driver_id as number, item.driver_name as string]),
         ).entries(),
       )
         .map(([id, name]) => ({ id, name }))
         .sort((left, right) => left.name.localeCompare(right.name)),
-    [requests],
+    [baseRequests],
   )
 
   const groupedVehicles = useMemo(
     () => buildVehicleGroups(vehicles),
     [vehicles],
   )
+  const formSelectedVehicle = useMemo(
+    () => (form.vehicle_id === '' ? null : vehicles.find((vehicle) => vehicle.id === Number(form.vehicle_id)) ?? null),
+    [form.vehicle_id, vehicles],
+  )
+  const isAmbulanceSelected = formSelectedVehicle?.service_type === 'ambulance'
   const availableVehicleGroups = useMemo(
-    () => buildVehicleGroups(availableVehicles),
-    [availableVehicles],
+    () => buildVehicleGroups(mergeSelectedVehicle(availableVehicles, formSelectedVehicle)),
+    [availableVehicles, formSelectedVehicle],
+  )
+  const approvalSelectedVehicle = useMemo(
+    () => (selectedRequest === null ? null : vehicles.find((vehicle) => vehicle.id === selectedRequest.vehicle_id) ?? null),
+    [selectedRequest, vehicles],
   )
   const approvalAvailableVehicleGroups = useMemo(
-    () => buildVehicleGroups(approvalAvailableVehicles),
-    [approvalAvailableVehicles],
+    () => buildVehicleGroups(mergeSelectedVehicle(approvalAvailableVehicles, approvalSelectedVehicle)),
+    [approvalAvailableVehicles, approvalSelectedVehicle],
+  )
+  const approvalSelectedDriver = useMemo(
+    () => (selectedRequest?.assigned_driver_id ? {
+      id: selectedRequest.assigned_driver_id,
+      name: selectedRequest.driver_name?.trim() || 'Assigned driver',
+    } : null),
+    [selectedRequest],
+  )
+  const approvalAvailableDriverOptions = useMemo(
+    () => mergeSelectedDriver(approvalAvailableDrivers, approvalSelectedDriver),
+    [approvalAvailableDrivers, approvalSelectedDriver],
   )
 
   const filteredRequests = useMemo(
     () =>
-      requests.filter((item) => {
+      baseRequests.filter((item) => {
         if (statusTab !== 'all' && item.status !== statusTab) {
           return false
         }
-        if (filterRequesterId !== '' && item.requester_id !== Number(filterRequesterId)) {
-          return false
+        if (filterUnitId !== '') {
+          if (filterUnitId === 'none') {
+            if (item.requester_unit_id) return false
+          } else if (String(item.requester_unit_id ?? '') !== filterUnitId) {
+            return false
+          }
         }
         if (filterVehicleId !== '' && item.vehicle_id !== Number(filterVehicleId)) {
           return false
@@ -154,8 +234,17 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
         if (filterDriverId !== '' && item.assigned_driver_id !== Number(filterDriverId)) {
           return false
         }
-        if (filterTravelDate !== '' && item.start_at.slice(0, 10) !== filterTravelDate) {
-          return false
+        if (filterStartDate !== '') {
+          const tripEnd = item.end_at.slice(0, 10)
+          if (tripEnd < filterStartDate) {
+            return false
+          }
+        }
+        if (filterEndDate !== '') {
+          const tripStart = item.start_at.slice(0, 10)
+          if (tripStart > filterEndDate) {
+            return false
+          }
         }
         if (
           filterReference.trim() !== '' &&
@@ -166,7 +255,7 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
 
         return true
       }),
-    [filterDriverId, filterReference, filterRequesterId, filterTravelDate, filterVehicleId, requests, statusTab],
+    [baseRequests, filterDriverId, filterReference, filterUnitId, filterStartDate, filterEndDate, filterVehicleId, statusTab],
   )
   const pageSize = 10
   const pagedFilteredRequests = useMemo(() => {
@@ -214,430 +303,6 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
 
     return 'No rejection reason provided.'
   }
-  const printTravelRequest = (item: TravelRequestItem) => {
-    const printWindow = window.open('', '_blank', 'width=1100,height=900')
-
-    if (!printWindow) {
-      setError('Unable to open print preview. Please allow pop-ups and try again.')
-      return
-    }
-
-    const logoUrl = new URL(brandLogo, window.location.origin).href
-    const destinationText = item.destination?.trim() || item.dropoff_location_name?.trim() || ''
-    const requestedDateText = formatDate(item.created_at)
-    const travelDateTimeText = `${formatDateTime(item.start_at)} to ${formatDateTime(item.end_at)}`
-    const vehicleDisplay = `${item.vehicle_name} ${item.plate_no ? `(${item.plate_no})` : ''}`.trim()
-    const assignedDriver = item.driver_name?.trim() || ''
-    const approvedBy = item.approver_name?.trim() || ''
-    const requestedBy = item.requester_name.trim()
-    const printableHtml = `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>Request for Travel Conduction - ${escapeHtml(item.reservation_no)}</title>
-    <style>
-      @page {
-        size: A4 portrait;
-        margin: 10mm;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        font-family: Arial, Helvetica, sans-serif;
-        background: #f5f5f5;
-        color: #111;
-      }
-      .page {
-        width: 210mm;
-        min-height: 297mm;
-        margin: 0 auto;
-        background: #fff;
-        border: 1px solid #c9c9c9;
-        position: relative;
-        padding: 18px 22px 20px;
-      }
-      .page::after {
-        content: '';
-        position: absolute;
-        left: 14px;
-        right: 14px;
-        bottom: 6px;
-        border-bottom: 2px dotted #222;
-      }
-      .header {
-        display: grid;
-        grid-template-columns: 230px 1fr 190px;
-        align-items: start;
-        gap: 12px;
-      }
-      .header-left {
-        display: flex;
-        gap: 10px;
-        align-items: flex-start;
-      }
-      .seal {
-        width: 94px;
-        height: 94px;
-        object-fit: contain;
-      }
-      .header-center {
-        text-align: center;
-        line-height: 1.05;
-      }
-      .header-center .line-1 {
-        font-size: 27px;
-      }
-      .header-center .line-2 {
-        font-size: 25px;
-      }
-      .header-center .line-3 {
-        font-size: 28px;
-        font-weight: 800;
-        letter-spacing: 0.4px;
-      }
-      .header-center .line-4 {
-        font-size: 22px;
-      }
-      .header-right {
-        text-align: center;
-        padding-top: 2px;
-      }
-      .bagong-mark {
-        width: 88px;
-        height: 88px;
-        margin: 0 auto 4px;
-        border-radius: 50%;
-        background:
-          radial-gradient(circle at 50% 42%, #ffd54a 0 22%, transparent 23%),
-          conic-gradient(from 210deg, #1437c8 0 70deg, #ffffff 70deg 100deg, #f2c318 100deg 140deg, #ffffff 140deg 160deg, #cc1414 160deg 300deg, #1437c8 300deg 360deg);
-        position: relative;
-        overflow: hidden;
-      }
-      .bagong-mark::after {
-        content: '';
-        position: absolute;
-        left: 12px;
-        right: 12px;
-        bottom: 14px;
-        height: 28px;
-        background: #ffffff;
-        border-radius: 0 0 60px 60px;
-      }
-      .bagong-label {
-        font-size: 18px;
-        font-style: italic;
-        font-weight: 700;
-        color: #1e40af;
-      }
-      .title {
-        margin-top: 26px;
-        text-align: center;
-        font-size: 32px;
-        font-weight: 800;
-        letter-spacing: 0.5px;
-      }
-      .fields {
-        margin-top: 28px;
-        font-size: 18px;
-      }
-      .field-row {
-        display: flex;
-        align-items: flex-end;
-        gap: 10px;
-        margin-bottom: 6px;
-      }
-      .field-label {
-        min-width: 165px;
-      }
-      .field-sep {
-        width: 14px;
-        text-align: center;
-      }
-      .line {
-        flex: 1;
-        min-height: 25px;
-        border-bottom: 2px solid #222;
-        padding: 0 8px 2px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .line.short {
-        flex: 0 0 160px;
-      }
-      .line.medium {
-        flex: 0 0 380px;
-      }
-      .line.long {
-        flex: 0 0 720px;
-      }
-      .line.block {
-        min-height: 34px;
-      }
-      .spacer {
-        height: 18px;
-      }
-      .approval-row {
-        display: grid;
-        grid-template-columns: 1fr 1.3fr;
-        gap: 26px;
-        margin-top: 36px;
-        align-items: start;
-      }
-      .signature-area {
-        padding-top: 66px;
-      }
-      .signature-label {
-        font-size: 18px;
-      }
-      .signature-line {
-        margin-top: 58px;
-        width: 300px;
-        border-bottom: 2px solid #222;
-      }
-      .signature-caption {
-        width: 300px;
-        text-align: center;
-        font-size: 15px;
-        margin-top: 4px;
-      }
-      .fill-note {
-        margin-top: 34px;
-        font-size: 16px;
-        font-style: italic;
-        font-weight: 700;
-        text-align: center;
-      }
-      .approval-box {
-        border: 2px dashed #555;
-        padding: 14px 18px 12px;
-        min-height: 210px;
-      }
-      .approval-box-title {
-        text-align: center;
-        font-size: 24px;
-        font-weight: 800;
-        margin-bottom: 28px;
-      }
-      .approval-box .vehicle-row {
-        display: flex;
-        align-items: flex-end;
-        gap: 10px;
-        justify-content: center;
-      }
-      .approval-box .vehicle-label {
-        font-size: 18px;
-      }
-      .approval-box .vehicle-line {
-        width: 300px;
-        border-bottom: 1px solid #222;
-        min-height: 24px;
-        text-align: center;
-        padding-bottom: 2px;
-        font-size: 16px;
-      }
-      .approval-box .vehicle-caption {
-        text-align: center;
-        font-size: 13px;
-        font-style: italic;
-        margin-top: 2px;
-      }
-      .approval-signatory {
-        margin-top: 62px;
-        text-align: center;
-      }
-      .approval-signatory .name {
-        font-size: 19px;
-        font-weight: 800;
-        text-decoration: underline;
-      }
-      .approval-signatory .role {
-        font-size: 18px;
-        margin-top: 2px;
-      }
-      .footer-approvals {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 50px;
-        margin-top: 28px;
-      }
-      .footer-label {
-        font-size: 19px;
-      }
-      .footer-line-wrap {
-        display: flex;
-        align-items: flex-end;
-        gap: 10px;
-      }
-      .footer-line {
-        flex: 1;
-        border-bottom: 2px solid #222;
-        min-height: 23px;
-        padding-bottom: 2px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .footer-caption {
-        text-align: center;
-        font-size: 14px;
-        margin-top: 2px;
-      }
-      .doc-footer {
-        display: grid;
-        grid-template-columns: 1fr 1fr 1.4fr;
-        gap: 16px;
-        margin-top: 46px;
-        font-size: 14px;
-      }
-      .print-controls {
-        width: 210mm;
-        margin: 14px auto 12px;
-        display: flex;
-        justify-content: flex-end;
-      }
-      .print-button {
-        border: 1px solid #0f766e;
-        background: #0f766e;
-        color: #fff;
-        border-radius: 8px;
-        padding: 10px 18px;
-        font-size: 14px;
-        font-weight: 700;
-        cursor: pointer;
-      }
-      @media print {
-        body {
-          background: #fff;
-        }
-        .print-controls {
-          display: none;
-        }
-        .page {
-          border: none;
-          margin: 0;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="print-controls">
-      <button class="print-button" onclick="window.print()">Print</button>
-    </div>
-    <div class="page">
-      <div class="header">
-        <div class="header-left">
-          <img class="seal" src="${logoUrl}" alt="MRH seal" />
-          <img class="seal" src="${logoUrl}" alt="MRH seal duplicate" />
-        </div>
-        <div class="header-center">
-          <div class="line-1">Republic of the Philippines</div>
-          <div class="line-2">Department of Health</div>
-          <div class="line-3">MARGOSATUBIG REGIONAL HOSPITAL</div>
-          <div class="line-4">Margosatubig, Zamboanga del Sur</div>
-        </div>
-        <div class="header-right">
-          <div class="bagong-mark"></div>
-          <div class="bagong-label">BAGONG PILIPINAS</div>
-        </div>
-      </div>
-
-      <div class="title">REQUEST FOR TRAVEL CONDUCTION</div>
-
-      <div class="fields">
-        <div class="field-row">
-          <div class="field-label">Date of Request:</div>
-          <div class="line short">${escapeHtml(requestedDateText)}</div>
-        </div>
-        <div class="field-row">
-          <div class="field-label">Requesting Unit/Office:</div>
-          <div class="line medium"></div>
-        </div>
-        <div class="field-row">
-          <div class="field-label">Destination</div>
-          <div class="field-sep">:</div>
-          <div class="line">${escapeHtml(destinationText)}</div>
-        </div>
-        <div class="field-row">
-          <div class="field-label">Purpose</div>
-          <div class="field-sep">:</div>
-          <div class="line">${escapeHtml(item.purpose)}</div>
-        </div>
-        <div class="field-row">
-          <div class="field-label"></div>
-          <div class="field-sep"></div>
-          <div class="line block"></div>
-        </div>
-
-        <div class="spacer"></div>
-
-        <div class="field-row">
-          <div class="field-label">Date/Time of Intended Travel:</div>
-          <div class="line medium">${escapeHtml(travelDateTimeText)}</div>
-        </div>
-      </div>
-
-      <div class="approval-row">
-        <div class="signature-area">
-          <div class="signature-label">Requested by:</div>
-          <div class="signature-line">${escapeHtml(requestedBy)}</div>
-          <div class="signature-caption">Signature over Printed Name</div>
-          <div class="fill-note">-------------------------------This portion is to be filled out by HFMS ---</div>
-        </div>
-
-        <div class="approval-box">
-          <div class="approval-box-title">APPROVAL FOR VEHICLE USE</div>
-          <div class="vehicle-row">
-            <div class="vehicle-label">Vehicle:</div>
-            <div class="vehicle-line">${escapeHtml(vehicleDisplay)}</div>
-          </div>
-          <div class="vehicle-caption">(Vehicle Model and Plate Number)</div>
-
-          <div class="approval-signatory">
-            <div class="name">EUGENE A. DAGOLDOL, RN,MN,MBA</div>
-            <div class="role">Chief Administrative Officer</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="footer-approvals">
-        <div>
-          <div class="footer-line-wrap">
-            <div class="footer-label">Assigned Driver:</div>
-            <div class="footer-line">${escapeHtml(assignedDriver)}</div>
-          </div>
-          <div class="footer-caption">Name</div>
-        </div>
-        <div>
-          <div class="footer-line-wrap">
-            <div class="footer-label">Approved by:</div>
-            <div class="footer-line">${escapeHtml(approvedBy)}</div>
-          </div>
-          <div class="footer-caption">Motorpool Supervisor</div>
-        </div>
-      </div>
-
-      <div class="doc-footer">
-        <div>FM-HFMS-MP-001</div>
-        <div>REVISION: 04</div>
-        <div>EFFECTIVITY DATE: April 5, 2024</div>
-      </div>
-    </div>
-    <script>
-      window.addEventListener('load', function () {
-        setTimeout(function () { window.print(); }, 250);
-      });
-    </script>
-  </body>
-</html>`
-
-    printWindow.document.open()
-    printWindow.document.write(printableHtml)
-    printWindow.document.close()
-  }
-
   const toSqlDateTime = (value: string): string => value.replace('T', ' ') + ':00'
   const fromSqlDateTime = (value: string): string => value.slice(0, 16).replace(' ', 'T')
   const hasTravelWindow = form.start_at !== '' && form.end_at !== ''
@@ -671,13 +336,7 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       : approvalAvailableVehicleGroups.length === 0
         ? 'No vehicles available for this request'
         : 'Assigned vehicle'
-  const approvalVehicleHint = approvalAvailableVehiclesError !== ''
-    ? approvalAvailableVehiclesError
-    : approvalAvailableVehiclesLoading
-      ? 'Checking vehicle availability for the requested travel window.'
-      : approvalAvailableVehicleGroups.length === 0
-        ? 'No active vehicle is available for the requested travel window.'
-        : `${approvalAvailableVehicles.length} vehicle${approvalAvailableVehicles.length === 1 ? '' : 's'} available for this request.`
+  const canAdminEditTravelDates = isAdmin && selectedRequest !== null && ['pending', 'approved'].includes(selectedRequest.status)
 
   const loadData = async () => {
     setLoading(true)
@@ -687,15 +346,13 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       const requestsPromise = fetch(`${apiBasePrefix}/api/travel-requests`)
       const vehiclesPromise = fetch(`${apiBasePrefix}/api/vehicles`)
       const locationsPromise = fetch(`${apiBasePrefix}/api/locations`)
-      const driversPromise = isAdmin
-        ? fetch(`${apiBasePrefix}/api/travel-requests/driver-options`)
-        : Promise.resolve(null)
+      const unitsPromise = fetch(`${apiBasePrefix}/api/units`)
 
-      const [requestsRes, vehiclesRes, locationsRes, driversRes] = await Promise.all([
+      const [requestsRes, vehiclesRes, locationsRes, unitsRes] = await Promise.all([
         requestsPromise,
         vehiclesPromise,
         locationsPromise,
-        driversPromise,
+        unitsPromise,
       ])
 
       if (!requestsRes.ok || !vehiclesRes.ok || !locationsRes.ok) {
@@ -708,14 +365,15 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       const vehiclesPayload = (await vehiclesRes.json()) as { data: ManagedVehicle[] }
       const locationsPayload = (await locationsRes.json()) as { data: VehicleOption[] }
 
+      if (unitsRes.ok) {
+        const unitsPayload = (await unitsRes.json()) as { data: Array<{ id: number; name: string }> }
+        setUnitList(unitsPayload.data)
+      }
+
       setRequests(requestsPayload.data)
       setVehicles(vehiclesPayload.data)
       setLocations(locationsPayload.data)
-
-      if (driversRes && driversRes.ok) {
-        const driversPayload = (await driversRes.json()) as { data: VehicleOption[] }
-        setDrivers(driversPayload.data)
-      }
+      notifyPendingChange()
     } catch {
       setError('Unable to connect to travel request endpoints.')
     } finally {
@@ -729,7 +387,7 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusTab, filterRequesterId, filterVehicleId, filterTravelDate, filterDriverId, filterReference, requests])
+  }, [statusTab, filterUnitId, filterVehicleId, filterStartDate, filterEndDate, filterDriverId, filterReference, requests])
 
   const resetForm = () => {
     setEditingId(null)
@@ -752,6 +410,22 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       }
     })
   }, [passengerCount])
+
+  useEffect(() => {
+    if (isAmbulanceSelected) {
+      setForm((prev) => {
+        const count = Number.parseInt(prev.passengers, 10)
+        if (Number.isNaN(count) || count < 1) {
+          return {
+            ...prev,
+            passengers: '1',
+            passenger_names: prev.passenger_names.length === 0 ? [''] : prev.passenger_names,
+          }
+        }
+        return prev
+      })
+    }
+  }, [isAmbulanceSelected])
 
   useEffect(() => {
     if (!showRequesterForm) {
@@ -831,7 +505,8 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       return
     }
 
-    const isStillAvailable = availableVehicles.some((vehicle) => vehicle.id === Number(form.vehicle_id))
+    const isStillAvailable = mergeSelectedVehicle(availableVehicles, formSelectedVehicle)
+      .some((vehicle) => vehicle.id === Number(form.vehicle_id))
 
     if (!isStillAvailable) {
       setForm((prev) => ({ ...prev, vehicle_id: '' }))
@@ -841,6 +516,7 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
     availableVehiclesError,
     availableVehiclesLoading,
     form.vehicle_id,
+    formSelectedVehicle,
     hasTravelWindow,
     hasValidTravelWindow,
     showRequesterForm,
@@ -850,6 +526,20 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
     event.preventDefault()
     setSaving(true)
     setError('')
+
+    if (isAmbulanceSelected) {
+      const pCount = Number.parseInt(form.passengers, 10)
+      if (Number.isNaN(pCount) || pCount < 1) {
+        setError('Ambulance travel requests require at least 1 passenger (the patient).')
+        setSaving(false)
+        return
+      }
+      if (!form.passenger_names[0] || form.passenger_names[0].trim() === '') {
+        setError('The patient name is required as Passenger 1 for ambulance requests.')
+        setSaving(false)
+        return
+      }
+    }
 
     const payload = {
       vehicle_id: Number(form.vehicle_id),
@@ -964,6 +654,8 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       setCancelApprovedReason('')
       setApprovalDriverId(payload.data?.assigned_driver_id ? String(payload.data.assigned_driver_id) : '')
       setApprovalVehicleId(payload.data?.vehicle_id ? String(payload.data.vehicle_id) : '')
+      setAdminStartAt(payload.data ? fromSqlDateTime(payload.data.start_at) : '')
+      setAdminEndAt(payload.data ? fromSqlDateTime(payload.data.end_at) : '')
     } catch {
       setError('Unable to load request details.')
     }
@@ -975,9 +667,15 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
     setCancelApprovedReason('')
     setApprovalVehicleId('')
     setApprovalDriverId('')
+    setAdminStartAt('')
+    setAdminEndAt('')
+    setAdminScheduleSaving(false)
     setApprovalAvailableVehicles([])
     setApprovalAvailableVehiclesLoading(false)
     setApprovalAvailableVehiclesError('')
+    setApprovalAvailableDrivers([])
+    setApprovalAvailableDriversLoading(false)
+    setApprovalAvailableDriversError('')
   }
 
   const approveRequest = async (id: number) => {
@@ -1024,6 +722,40 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
     await loadData()
   }
 
+  const updateTravelDates = async (requestId: number) => {
+    setAdminScheduleSaving(true)
+    setError('')
+
+    try {
+      const response = await fetch(`${apiBasePrefix}/api/travel-requests/update-schedule-window?id=${requestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          start_at: toSqlDateTime(adminStartAt),
+          end_at: toSqlDateTime(adminEndAt),
+        }),
+      })
+
+      if (!response.ok) {
+        const body = (await response.json()) as { error?: string }
+        setError(body.error ?? 'Failed to update travel dates.')
+        return
+      }
+
+      const payload = (await response.json()) as { data?: TravelRequestItem }
+      await loadData()
+      if (payload.data) {
+        setSelectedRequestId(payload.data.id)
+        setAdminStartAt(fromSqlDateTime(payload.data.start_at))
+        setAdminEndAt(fromSqlDateTime(payload.data.end_at))
+      }
+    } catch {
+      setError('Unable to update travel dates.')
+    } finally {
+      setAdminScheduleSaving(false)
+    }
+  }
+
   const managerCancelApproved = async (requestId: number) => {
     if (cancelApprovedReason.trim() === '') {
       setError('Cancellation remark is required.')
@@ -1060,6 +792,9 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       setApprovalAvailableVehicles([])
       setApprovalAvailableVehiclesLoading(false)
       setApprovalAvailableVehiclesError('')
+      setApprovalAvailableDrivers([])
+      setApprovalAvailableDriversLoading(false)
+      setApprovalAvailableDriversError('')
       return
     }
 
@@ -1113,6 +848,60 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
   }, [isAdmin, selectedRequest])
 
   useEffect(() => {
+    if (!selectedRequest || !isAdmin || !['pending', 'approved'].includes(selectedRequest.status)) {
+      return
+    }
+
+    const controller = new AbortController()
+
+    const loadApprovalAvailableDrivers = async () => {
+      setApprovalAvailableDriversLoading(true)
+      setApprovalAvailableDriversError('')
+
+      try {
+        const params = new URLSearchParams({
+          start_at: selectedRequest.start_at,
+          end_at: selectedRequest.end_at,
+          exclude_request_id: String(selectedRequest.id),
+        })
+
+        const response = await fetch(`${apiBasePrefix}/api/travel-requests/available-drivers?${params.toString()}`, {
+          signal: controller.signal,
+        })
+
+        if (!response.ok) {
+          const body = (await response.json()) as { error?: string }
+          setApprovalAvailableDrivers([])
+          setApprovalAvailableDriversError(body.error ?? 'Failed to load available drivers.')
+          return
+        }
+
+        const payload = (await response.json()) as { data: VehicleOption[] }
+        setApprovalAvailableDrivers(payload.data)
+      } catch (loadError) {
+        if (loadError instanceof Error && loadError.name === 'AbortError') {
+          return
+        }
+
+        setApprovalAvailableDrivers([])
+        setApprovalAvailableDriversError('Unable to load available drivers.')
+      } finally {
+        if (!controller.signal.aborted) {
+          setApprovalAvailableDriversLoading(false)
+        }
+      }
+    }
+
+    loadApprovalAvailableDrivers().catch(() => {
+      setApprovalAvailableDrivers([])
+      setApprovalAvailableDriversError('Unable to load available drivers.')
+      setApprovalAvailableDriversLoading(false)
+    })
+
+    return () => controller.abort()
+  }, [isAdmin, selectedRequest])
+
+  useEffect(() => {
     if (!selectedRequest || !['pending', 'approved'].includes(selectedRequest.status)) {
       return
     }
@@ -1125,7 +914,8 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
       return
     }
 
-    const isStillAvailable = approvalAvailableVehicles.some((vehicle) => vehicle.id === Number(approvalVehicleId))
+    const isStillAvailable = mergeSelectedVehicle(approvalAvailableVehicles, approvalSelectedVehicle)
+      .some((vehicle) => vehicle.id === Number(approvalVehicleId))
 
     if (!isStillAvailable) {
       setApprovalVehicleId('')
@@ -1135,98 +925,318 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
     approvalAvailableVehiclesError,
     approvalAvailableVehiclesLoading,
     approvalVehicleId,
+    approvalSelectedVehicle,
     selectedRequest,
   ])
 
   return (
     <div className="space-y-5">
       <FormModal
+        maxWidthClass="max-w-4xl"
         onClose={resetForm}
         open={showRequesterForm}
+        subtitle={editingId ? 'Modify travel dates, vehicle requirement, and passenger list.' : 'Submit an official hospital travel reservation for vehicle and driver dispatch.'}
         title={editingId ? `Edit Request #${editingId}` : 'Travel Request Form'}
-        maxWidthClass="max-w-4xl"
       >
-        <form className="grid grid-cols-1 gap-3 md:grid-cols-2" onSubmit={submitRequest}>
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <span className="whitespace-nowrap">Start</span>
-            <input className="w-full rounded-xl border border-teal-200 px-3 py-2 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, start_at: event.target.value }))} required type="datetime-local" value={form.start_at} />
-          </label>
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <span className="whitespace-nowrap">End</span>
-            <input className="w-full rounded-xl border border-teal-200 px-3 py-2 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, end_at: event.target.value }))} required type="datetime-local" value={form.end_at} />
-          </label>
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-slate-600">Vehicle</span>
-            <select
-              className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-              disabled={!hasValidTravelWindow || availableVehiclesLoading || availableVehiclesError !== ''}
-              onChange={(event) => setForm((prev) => ({ ...prev, vehicle_id: event.target.value }))}
-              required
-              value={form.vehicle_id}
-            >
-              <option value="">{vehicleSelectPlaceholder}</option>
-              {availableVehicleGroups.map((group) => (
-                <optgroup key={group.serviceType} label={group.label}>
-                  {group.items.map((vehicle) => (
-                    <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_code} - {vehicle.make} {vehicle.model}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <p className={`text-xs ${availableVehiclesError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
-              {vehicleAvailabilityHint}
-            </p>
-          </div>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, priority: event.target.value }))} value={form.priority}>
-            <option value="low">low</option>
-            <option value="normal">normal</option>
-            <option value="high">high</option>
-            <option value="urgent">urgent</option>
-          </select>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, purpose: event.target.value }))} placeholder="Purpose" required value={form.purpose} />
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, destination: event.target.value }))} placeholder="Destination" value={form.destination} />
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, pickup_location_id: event.target.value }))} value={form.pickup_location_id}>
-            <option value="">Pickup location</option>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>{location.name}</option>
-            ))}
-          </select>
-          <select className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, dropoff_location_id: event.target.value }))} value={form.dropoff_location_id}>
-            <option value="">Dropoff location</option>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>{location.name}</option>
-            ))}
-          </select>
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            Number of Passengers
-            <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" min={1} onChange={(event) => setForm((prev) => ({ ...prev, passengers: event.target.value }))} placeholder="Passengers" type="number" value={form.passengers} />
-          </label>
-          <input className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring" onChange={(event) => setForm((prev) => ({ ...prev, remarks: event.target.value }))} placeholder="Remarks" value={form.remarks} />
-          {passengerCount > 0 ? (
-            <div className="grid grid-cols-1 gap-2 md:col-span-2 md:grid-cols-2">
-              {form.passenger_names.map((name, index) => (
+        <form className="space-y-6" onSubmit={submitRequest}>
+          {/* Section 1: Travel Schedule & Urgency */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">1</span>
+              Travel Window & Priority
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Departure Date/Time <span className="text-rose-500">*</span></span>
                 <input
-                  className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
-                  key={`passenger-${index}`}
-                  onChange={(event) => {
-                    const nextName = event.target.value
-                    setForm((prev) => ({
-                      ...prev,
-                      passenger_names: prev.passenger_names.map((existing, currentIndex) => (
-                        currentIndex === index ? nextName : existing
-                      )),
-                    }))
-                  }}
-                  placeholder={`Passenger ${index + 1} name`}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, start_at: event.target.value }))}
                   required
-                  value={name}
+                  type="datetime-local"
+                  value={form.start_at}
                 />
-              ))}
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Expected Return Date/Time <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, end_at: event.target.value }))}
+                  required
+                  type="datetime-local"
+                  value={form.end_at}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Priority Level</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, priority: event.target.value }))}
+                  value={form.priority}
+                >
+                  <option value="low">low</option>
+                  <option value="normal">normal</option>
+                  <option value="high">high</option>
+                  <option value="urgent">urgent</option>
+                </select>
+              </label>
             </div>
-          ) : null}
-          <div className="md:col-span-2">
-            <button className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">
-              {saving ? 'Saving...' : editingId ? 'Update Request' : 'Submit Request'}
+          </div>
+
+          {/* Section 2: Vehicle Selection */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">2</span>
+              Vehicle Assignment
+            </h4>
+            <div className="mt-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Vehicle Requested <span className="text-rose-500">*</span></span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                  disabled={!hasValidTravelWindow || availableVehiclesLoading || availableVehiclesError !== ''}
+                  onChange={(event) => {
+                    const nextId = event.target.value
+                    const targetVeh = vehicles.find((v) => String(v.id) === nextId)
+                    const isAmb = targetVeh?.service_type === 'ambulance'
+                    setForm((prev) => {
+                      const currentCount = Number.parseInt(prev.passengers, 10)
+                      const needsAuto = isAmb && (Number.isNaN(currentCount) || currentCount < 1)
+                      return {
+                        ...prev,
+                        vehicle_id: nextId,
+                        passengers: needsAuto ? '1' : prev.passengers,
+                        passenger_names: needsAuto && prev.passenger_names.length === 0 ? [''] : prev.passenger_names,
+                      }
+                    })
+                  }}
+                  required
+                  value={form.vehicle_id}
+                >
+                  <option value="">{vehicleSelectPlaceholder}</option>
+                  {availableVehicleGroups.map((group) => (
+                    <optgroup key={group.serviceType} label={group.label}>
+                      {group.items.map((vehicle) => (
+                        <option key={vehicle.id} value={vehicle.id}>
+                          {vehicle.vehicle_code} - {vehicle.make} {vehicle.model}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <p className={`mt-1 text-xs ${availableVehiclesError !== '' ? 'text-red-600 font-medium' : 'text-slate-500'}`}>
+                  {vehicleAvailabilityHint}
+                </p>
+                {isAmbulanceSelected ? (
+                  <div className="mt-2.5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-900 shadow-2xs">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-800 text-[11px] font-black">!</span>
+                    <div>
+                      <p className="font-bold text-amber-950">Ambulance Dispatch Notice</p>
+                      <p className="mt-0.5 text-amber-800">
+                        1 passenger has been automatically activated. <strong>The first passenger is required to be the Patient's Name.</strong>
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+              </label>
+            </div>
+          </div>
+
+          {/* Section 3: Route & Purpose */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">3</span>
+              Route, Location & Official Purpose
+            </h4>
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2">
+                <span>Official Purpose <span className="text-rose-500">*</span></span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, purpose: event.target.value }))}
+                  placeholder="e.g. Patient transfer to Zamboanga Medical Center, or official administrative mission"
+                  required
+                  value={form.purpose}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2">
+                <span>Destination (Address / Hospital / Landmark)</span>
+                <input
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, destination: event.target.value }))}
+                  placeholder="Specific destination address or institution"
+                  value={form.destination}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Pickup Location</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, pickup_location_id: event.target.value }))}
+                  value={form.pickup_location_id}
+                >
+                  <option value="">Select pickup location (optional)</option>
+                  {locations.map((location) => (
+                    <option key={location.id} value={location.id}>{location.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                <span>Dropoff Location</span>
+                <select
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                  onChange={(event) => setForm((prev) => ({ ...prev, dropoff_location_id: event.target.value }))}
+                  value={form.dropoff_location_id}
+                >
+                  <option value="">Select dropoff location (optional)</option>
+                  {locations.map((location) => (
+                    <option key={location.id} value={location.id}>{location.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {/* Section 4: Passengers & Special Remarks */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800 pb-2 border-b border-slate-100 flex items-center gap-2">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-100 text-teal-700 text-[10px]">4</span>
+              Passengers & Additional Instructions
+            </h4>
+            <div className="mt-3 space-y-3.5">
+              {isAmbulanceSelected ? (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-900 shadow-2xs">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-800 text-[11px] font-black">!</span>
+                  <div>
+                    <p className="font-bold text-amber-950">Patient Identification Required</p>
+                    <p className="mt-0.5 text-amber-800">
+                      For ambulance dispatch, <strong>the first passenger is required to be the Patient's Name</strong>. Any additional passengers may be accompanying nurses, medical staff, or relatives.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                  <span>Number of Passengers {isAmbulanceSelected ? <span className="text-rose-600 font-bold">(Min 1 - Patient)</span> : null}</span>
+                  <input
+                    className={`rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:ring-4 focus:outline-none ${
+                      isAmbulanceSelected ? 'border-amber-300 focus:border-amber-500 focus:ring-amber-500/10' : 'border-slate-200 focus:border-teal-500 focus:ring-teal-500/10'
+                    }`}
+                    min={isAmbulanceSelected ? 1 : 1}
+                    onBlur={() => {
+                      if (isAmbulanceSelected) {
+                        setForm((prev) => {
+                          const parsed = Number.parseInt(prev.passengers, 10)
+                          if (Number.isNaN(parsed) || parsed < 1) {
+                            return { ...prev, passengers: '1' }
+                          }
+                          return prev
+                        })
+                      }
+                    }}
+                    onChange={(event) => setForm((prev) => ({ ...prev, passengers: event.target.value }))}
+                    placeholder={isAmbulanceSelected ? '1 (Patient)' : 'e.g. 3'}
+                    type="number"
+                    value={form.passengers}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700 sm:col-span-2">
+                  <span>Remarks / Special Equipment / Instructions</span>
+                  <input
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all hover:border-slate-300 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 focus:outline-none"
+                    onChange={(event) => setForm((prev) => ({ ...prev, remarks: event.target.value }))}
+                    placeholder={isAmbulanceSelected ? 'e.g. Patient diagnosis, portable oxygen, stretcher case' : 'e.g. Special equipment, route, or instructions'}
+                    value={form.remarks}
+                  />
+                </label>
+              </div>
+
+              {passengerCount > 0 ? (
+                <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2.5">
+                    Passenger Manifest ({passengerCount} {passengerCount === 1 ? 'Person' : 'People'})
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {form.passenger_names.map((name, index) => {
+                      const isPatient = isAmbulanceSelected && index === 0
+
+                      return (
+                        <div className="flex flex-col gap-1" key={`passenger-${index}`}>
+                          <label className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                            <span>
+                              {isPatient ? (
+                                <span className="flex items-center gap-1.5 font-bold text-rose-700">
+                                  <span>Passenger 1: Patient Name</span>
+                                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-rose-700">
+                                    Required
+                                  </span>
+                                </span>
+                              ) : (
+                                <span>Passenger {index + 1} Name {isAmbulanceSelected ? '(Accompanying / Medical)' : ''}</span>
+                              )}
+                            </span>
+                          </label>
+                          <input
+                            className={`rounded-xl border px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all focus:ring-4 focus:outline-none ${
+                              isPatient
+                                ? 'border-rose-300 bg-white hover:border-rose-400 focus:border-rose-500 focus:ring-rose-500/10'
+                                : 'border-slate-200 bg-white hover:border-slate-300 focus:border-teal-500 focus:ring-teal-500/10'
+                            }`}
+                            onChange={(event) => {
+                              const nextName = event.target.value
+                              setForm((prev) => ({
+                                ...prev,
+                                passenger_names: prev.passenger_names.map((existing, currentIndex) => (
+                                  currentIndex === index ? nextName : existing
+                                )),
+                              }))
+                            }}
+                            placeholder={isPatient ? 'Patient full name (Required)' : `Passenger ${index + 1} full name`}
+                            required
+                            value={name}
+                          />
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Modal Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:border-slate-300"
+              onClick={resetForm}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              className="rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:shadow transition disabled:cursor-not-allowed disabled:opacity-60 flex items-center gap-2"
+              disabled={saving}
+              type="submit"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                  <span>Submitting...</span>
+                </>
+              ) : editingId ? (
+                'Update Request'
+              ) : (
+                'Submit Request'
+              )}
             </button>
           </div>
         </form>
@@ -1250,6 +1260,7 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
         maxWidthClass="max-w-4xl"
         onClose={closeRequestView}
         open={selectedRequest !== null}
+        subtitle="Complete reservation itinerary, dispatch assignment, and approval controls."
         title={selectedRequest ? `Request View: ${selectedRequest.reservation_no}` : 'Request View'}
       >
         {selectedRequest ? (
@@ -1257,6 +1268,11 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
             <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
               <p>
                 <span className="font-semibold text-slate-700">Requester:</span> {selectedRequest.requester_name}
+                {selectedRequest.requester_unit_name ? (
+                  <span className="ml-1.5 rounded-md bg-teal-50 px-1.5 py-0.5 text-xs font-semibold text-teal-800 border border-teal-200">
+                    {selectedRequest.requester_unit_name}
+                  </span>
+                ) : null}
                 <span className="text-slate-500"> ({selectedRequest.requester_phone ?? 'No contact number'})</span>
               </p>
               <p><span className="font-semibold text-slate-700">Vehicle:</span> {selectedRequest.vehicle_code} ({selectedRequest.vehicle_name})</p>
@@ -1266,13 +1282,29 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
               <p><span className="font-semibold text-slate-700">Destination:</span> {selectedRequest.destination ?? '-'}</p>
               <p><span className="font-semibold text-slate-700">Pickup:</span> {selectedRequest.pickup_location_name ?? '-'}</p>
               <p><span className="font-semibold text-slate-700">Dropoff:</span> {selectedRequest.dropoff_location_name ?? '-'}</p>
-              <p><span className="font-semibold text-slate-700">Passengers:</span> {selectedRequest.passengers ?? '-'}</p>
-              <p className="md:col-span-2">
-                <span className="font-semibold text-slate-700">Passenger List:</span>{' '}
-                {selectedRequest.passenger_names && selectedRequest.passenger_names.length > 0
-                  ? selectedRequest.passenger_names.join(', ')
-                  : '-'}
-              </p>
+              {selectedRequest.service_type === 'ambulance' ? (
+                <div className="md:col-span-2 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs space-y-1">
+                  <p className="font-bold text-rose-900 text-sm">
+                    Patient: <span className="font-semibold text-rose-800">{selectedRequest.passenger_names?.[0] || 'Unspecified'}</span>
+                  </p>
+                  {selectedRequest.passenger_names && selectedRequest.passenger_names.length > 1 ? (
+                    <p className="text-slate-700 pt-1 border-t border-rose-200/60">
+                      <span className="font-semibold text-slate-600">Accompanying Passengers:</span>{' '}
+                      {selectedRequest.passenger_names.slice(1).join(', ')}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <p><span className="font-semibold text-slate-700">Passengers:</span> {selectedRequest.passengers ?? '-'}</p>
+                  <p className="md:col-span-2">
+                    <span className="font-semibold text-slate-700">Passenger List:</span>{' '}
+                    {selectedRequest.passenger_names && selectedRequest.passenger_names.length > 0
+                      ? selectedRequest.passenger_names.join(', ')
+                      : '-'}
+                  </p>
+                </>
+              )}
               <p><span className="font-semibold text-slate-700">Priority:</span> {selectedRequest.priority}</p>
               <p>
                 <span className="font-semibold text-slate-700">Assigned Driver:</span> {selectedRequest.driver_name ?? '-'}
@@ -1294,8 +1326,48 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                 </p>
               ) : null}
             </div>
+            {canAdminEditTravelDates ? (
+              <div className="mt-4 rounded-2xl border border-teal-100 bg-teal-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-teal-700">Admin Date Edit</p>
+                    <p className="text-xs text-slate-600">Update the travel schedule window for pending or approved requests.</p>
+                  </div>
+                  <button
+                    className="rounded-lg border border-teal-200 bg-white px-3 py-2 text-xs font-medium text-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={adminScheduleSaving || adminStartAt === '' || adminEndAt === ''}
+                    onClick={() => updateTravelDates(selectedRequest.id).catch(() => setError('Failed to update travel dates.'))}
+                    type="button"
+                  >
+                    {adminScheduleSaving ? 'Saving...' : 'Save Dates'}
+                  </button>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                    Start Date / Time
+                    <input
+                      className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
+                      onChange={(event) => setAdminStartAt(event.target.value)}
+                      type="datetime-local"
+                      value={adminStartAt}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                    End Date / Time
+                    <input
+                      className="rounded-xl border border-teal-200 px-3 py-2.5 text-sm outline-none ring-teal-400 focus:ring"
+                      onChange={(event) => setAdminEndAt(event.target.value)}
+                      type="datetime-local"
+                      value={adminEndAt}
+                    />
+                  </label>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  Vehicle and driver conflict checks will run before saving.
+                </p>
+              </div>
+            ) : null}
             <div className="mt-4 flex flex-wrap gap-2">
-              <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800" onClick={() => printTravelRequest(selectedRequest)} type="button">Print Request</button>
               {isRequester && selectedRequest.status === 'pending' ? (
                 <>
                   <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800" onClick={() => startEdit(selectedRequest)} type="button">Edit Request</button>
@@ -1306,33 +1378,68 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                 <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800" onClick={() => remakeRequest(selectedRequest)} type="button">Remake Request</button>
               ) : null}
               {isAdmin && selectedRequest.status === 'pending' ? (
-                <>
-                  <select
-                    className="rounded-lg border border-teal-200 px-2 py-1 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-                    disabled={approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''}
-                    onChange={(event) => setApprovalVehicleId(event.target.value)}
-                    value={approvalVehicleId}
-                  >
-                    <option value="">{approvalVehiclePlaceholder}</option>
-                    {approvalAvailableVehicleGroups.map((group) => (
-                      <optgroup key={group.serviceType} label={group.label}>
-                        {group.items.map((vehicle) => (
-                          <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_code} - {vehicle.make} {vehicle.model}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <select className="rounded-lg border border-teal-200 px-2 py-1 text-xs text-teal-800" onChange={(event) => setApprovalDriverId(event.target.value)} value={approvalDriverId}>
-                    <option value="">No driver assigned</option>
-                    {drivers.map((driver) => (
-                      <option key={driver.id} value={driver.id}>{driver.name}</option>
-                    ))}
-                  </select>
-                  <p className={`self-center text-xs ${approvalAvailableVehiclesError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
-                    {approvalVehicleHint}
-                  </p>
-                  <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800 disabled:cursor-not-allowed disabled:opacity-60" disabled={approvalVehicleId === '' || approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''} onClick={() => updateApprovedAssignment(selectedRequest.id).catch(() => setError('Failed to save assignment.'))} type="button">Save Assignment</button>
-                </>
+                <div className="grid w-full gap-3 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-teal-700">Vehicle Assignment</p>
+                    <select
+                      className="mt-2 w-full rounded-xl border border-teal-200 px-3 py-2 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      disabled={approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''}
+                      onChange={(event) => setApprovalVehicleId(event.target.value)}
+                      value={approvalVehicleId}
+                    >
+                      <option value="">{approvalVehiclePlaceholder}</option>
+                      {approvalAvailableVehicleGroups.map((group) => (
+                        <optgroup key={group.serviceType} label={group.label}>
+                          {group.items.map((vehicle) => (
+                            <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_code} - {vehicle.make} {vehicle.model}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <p className={`mt-2 text-xs ${approvalAvailableVehiclesError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                      {approvalAvailableVehiclesError !== ''
+                        ? approvalAvailableVehiclesError
+                        : approvalAvailableVehiclesLoading
+                          ? 'Loading available vehicles...'
+                          : approvalAvailableVehicleGroups.length === 0
+                            ? 'No vehicle is available for this request window.'
+                            : `${approvalAvailableVehicles.length} vehicle${approvalAvailableVehicles.length === 1 ? '' : 's'} available for this request window.`}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-cyan-100 bg-cyan-50/40 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-cyan-700">Driver Assignment</p>
+                    <select
+                      className="mt-2 w-full rounded-xl border border-teal-200 px-3 py-2 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      disabled={approvalAvailableDriversLoading || approvalAvailableDriversError !== ''}
+                      onChange={(event) => setApprovalDriverId(event.target.value)}
+                      value={approvalDriverId}
+                    >
+                      <option value="">No driver assigned</option>
+                      {approvalAvailableDriverOptions.map((driver) => (
+                        <option key={driver.id} value={driver.id}>{driver.name}</option>
+                      ))}
+                    </select>
+                    <p className={`mt-2 text-xs ${approvalAvailableDriversError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                      {approvalAvailableDriversError !== ''
+                        ? approvalAvailableDriversError
+                        : approvalAvailableDriversLoading
+                          ? 'Loading available drivers...'
+                          : approvalAvailableDriverOptions.length === 0
+                            ? 'No driver is available for this request window.'
+                            : `${approvalAvailableDrivers.length} driver${approvalAvailableDrivers.length === 1 ? '' : 's'} available for this request window.`}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-teal-100 bg-white p-3 lg:col-span-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button className="rounded-lg border border-teal-200 px-3 py-2 text-xs font-medium text-teal-800 disabled:cursor-not-allowed disabled:opacity-60" disabled={approvalVehicleId === '' || approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== '' || approvalAvailableDriversLoading || approvalAvailableDriversError !== ''} onClick={() => updateApprovedAssignment(selectedRequest.id).catch(() => setError('Failed to save assignment.'))} type="button">Assign</button>
+                      <p className={`text-xs ${approvalAvailableVehiclesError !== '' || approvalAvailableDriversError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                        Select both fields to assign the request before approval.
+                      </p>
+                    </div>
+                  </div>
+                </div>
               ) : null}
               {isCao && selectedRequest.status === 'pending' ? (
                 <>
@@ -1347,35 +1454,70 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                 </>
               ) : null}
               {isAdmin && selectedRequest.status === 'approved' ? (
-                <>
-                  <select
-                    className="rounded-lg border border-teal-200 px-2 py-1 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-                    disabled={approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''}
-                    onChange={(event) => setApprovalVehicleId(event.target.value)}
-                    value={approvalVehicleId}
-                  >
-                    <option value="">Assigned vehicle</option>
-                    {approvalAvailableVehicleGroups.map((group) => (
-                      <optgroup key={group.serviceType} label={group.label}>
-                        {group.items.map((vehicle) => (
-                          <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_code} - {vehicle.make} {vehicle.model}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <select className="rounded-lg border border-teal-200 px-2 py-1 text-xs text-teal-800" onChange={(event) => setApprovalDriverId(event.target.value)} value={approvalDriverId}>
-                    <option value="">No driver assigned</option>
-                    {drivers.map((driver) => (
-                      <option key={driver.id} value={driver.id}>{driver.name}</option>
-                    ))}
-                  </select>
-                  <p className={`self-center text-xs ${approvalAvailableVehiclesError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
-                    {approvalVehicleHint}
-                  </p>
-                  <button className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800 disabled:cursor-not-allowed disabled:opacity-60" disabled={approvalVehicleId === '' || approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''} onClick={() => updateApprovedAssignment(selectedRequest.id).catch(() => setError('Failed to update assignment.'))} type="button">Save Assignment</button>
-                  <input className="rounded-lg border border-red-200 px-2 py-1 text-xs" onChange={(event) => setCancelApprovedReason(event.target.value)} placeholder="Cancellation remark" value={cancelApprovedReason} />
-                  <button className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 disabled:cursor-not-allowed disabled:opacity-60" disabled={cancelApprovedReason.trim() === ''} onClick={() => managerCancelApproved(selectedRequest.id).catch(() => setError('Failed to cancel approved request.'))} type="button">Cancel Approved</button>
-                </>
+                <div className="grid w-full gap-3 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-teal-700">Vehicle Reassignment</p>
+                    <select
+                      className="mt-2 w-full rounded-xl border border-teal-200 px-3 py-2 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      disabled={approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== ''}
+                      onChange={(event) => setApprovalVehicleId(event.target.value)}
+                      value={approvalVehicleId}
+                    >
+                      <option value="">Assigned vehicle</option>
+                      {approvalAvailableVehicleGroups.map((group) => (
+                        <optgroup key={group.serviceType} label={group.label}>
+                          {group.items.map((vehicle) => (
+                            <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_code} - {vehicle.make} {vehicle.model}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <p className={`mt-2 text-xs ${approvalAvailableVehiclesError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                      {approvalAvailableVehiclesError !== ''
+                        ? approvalAvailableVehiclesError
+                        : approvalAvailableVehiclesLoading
+                          ? 'Loading available vehicles...'
+                          : approvalAvailableVehicleGroups.length === 0
+                            ? 'No vehicle is available for this request window.'
+                            : `${approvalAvailableVehicles.length} vehicle${approvalAvailableVehicles.length === 1 ? '' : 's'} available for this request window.`}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-cyan-100 bg-cyan-50/40 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-cyan-700">Driver Reassignment</p>
+                    <select
+                      className="mt-2 w-full rounded-xl border border-teal-200 px-3 py-2 text-xs text-teal-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      disabled={approvalAvailableDriversLoading || approvalAvailableDriversError !== ''}
+                      onChange={(event) => setApprovalDriverId(event.target.value)}
+                      value={approvalDriverId}
+                    >
+                      <option value="">No driver assigned</option>
+                      {approvalAvailableDriverOptions.map((driver) => (
+                        <option key={driver.id} value={driver.id}>{driver.name}</option>
+                      ))}
+                    </select>
+                    <p className={`mt-2 text-xs ${approvalAvailableDriversError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                      {approvalAvailableDriversError !== ''
+                        ? approvalAvailableDriversError
+                        : approvalAvailableDriversLoading
+                          ? 'Loading available drivers...'
+                          : approvalAvailableDriverOptions.length === 0
+                            ? 'No driver is available for this request window.'
+                            : `${approvalAvailableDrivers.length} driver${approvalAvailableDrivers.length === 1 ? '' : 's'} available for this request window.`}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-teal-100 bg-white p-3 lg:col-span-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button className="rounded-lg border border-teal-200 px-3 py-2 text-xs font-medium text-teal-800 disabled:cursor-not-allowed disabled:opacity-60" disabled={approvalVehicleId === '' || approvalAvailableVehiclesLoading || approvalAvailableVehiclesError !== '' || approvalAvailableDriversLoading || approvalAvailableDriversError !== ''} onClick={() => updateApprovedAssignment(selectedRequest.id).catch(() => setError('Failed to update assignment.'))} type="button">Reassign</button>
+                      <input className="min-w-[220px] flex-1 rounded-lg border border-red-200 px-3 py-2 text-xs" onChange={(event) => setCancelApprovedReason(event.target.value)} placeholder="Cancellation remark" value={cancelApprovedReason} />
+                      <button className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 disabled:cursor-not-allowed disabled:opacity-60" disabled={cancelApprovedReason.trim() === ''} onClick={() => managerCancelApproved(selectedRequest.id).catch(() => setError('Failed to cancel approved request.'))} type="button">Cancel Approved</button>
+                    </div>
+                    <p className={`mt-2 text-xs ${approvalAvailableVehiclesError !== '' || approvalAvailableDriversError !== '' ? 'text-red-600' : 'text-slate-500'}`}>
+                      Both selectors above are limited to the selected request window.
+                    </p>
+                  </div>
+                </div>
               ) : null}
             </div>
           </>
@@ -1384,15 +1526,25 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
 
       <article className="rounded-2xl border border-teal-100 bg-white">
         <div className="flex items-center justify-between border-b border-teal-100 px-4 py-3">
-          <h3 className="text-sm font-semibold text-slate-900">Travel Requests</h3>
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              {mode === 'active_only' ? 'Travel Requests' : 'All Travels'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {mode === 'active_only'
+                ? 'Active travel registry showing pending, active, and approved dispatches.'
+                : 'Complete registry of all institutional travel reservations across all operational statuses.'}
+            </p>
+          </div>
           <div className="flex items-center gap-2">
             <button
               className="rounded-xl border border-teal-200 px-3 py-2 text-xs font-medium text-teal-800 transition hover:bg-teal-50"
               onClick={() => {
                 setFilterReference('')
-                setFilterRequesterId('')
+                setFilterUnitId('')
                 setFilterVehicleId('')
-                setFilterTravelDate('')
+                setFilterStartDate('')
+                setFilterEndDate('')
                 setFilterDriverId('')
               }}
               type="button"
@@ -1407,15 +1559,15 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
         <div className="flex flex-wrap gap-2 border-b border-teal-100 px-4 py-3">
           {statusTabs.map((tab) => {
             const count = tab.key === 'all'
-              ? requests.length
-              : requests.filter((item) => item.status === tab.key).length
+              ? baseRequests.length
+              : baseRequests.filter((item) => item.status === tab.key).length
             const active = statusTab === tab.key
 
             return (
               <button
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? 'bg-teal-700 text-white'
+                    ? 'bg-teal-700 text-white shadow-xs'
                     : 'border border-teal-200 bg-white text-teal-800 hover:bg-teal-50'
                 }`}
                 key={tab.key}
@@ -1436,12 +1588,12 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
           />
           <select
             className="rounded-xl border border-teal-200 px-3 py-2 text-xs outline-none ring-teal-400 focus:ring"
-            onChange={(event) => setFilterRequesterId(event.target.value)}
-            value={filterRequesterId}
+            onChange={(event) => setFilterUnitId(event.target.value)}
+            value={filterUnitId}
           >
-            <option value="">All requesters</option>
-            {requesterOptions.map((requester) => (
-              <option key={requester.id} value={requester.id}>{requester.name}</option>
+            <option value="">All offices / units</option>
+            {unitOptions.map((unit) => (
+              <option key={unit.id} value={unit.id}>{unit.name}</option>
             ))}
           </select>
           <select
@@ -1470,13 +1622,22 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
               <option key={driver.id} value={driver.id}>{driver.name}</option>
             ))}
           </select>
-          <label className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-teal-200 px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring md:col-span-2">
-            <span className="whitespace-nowrap">Travel Date</span>
+          <label className="flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-teal-200 px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring">
+            <span className="whitespace-nowrap font-medium text-slate-500">From</span>
             <input
-              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs outline-none"
-              onChange={(event) => setFilterTravelDate(event.target.value)}
+              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none"
+              onChange={(event) => setFilterStartDate(event.target.value)}
               type="date"
-              value={filterTravelDate}
+              value={filterStartDate}
+            />
+          </label>
+          <label className="flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-teal-200 px-3 py-2 text-xs text-slate-600 ring-teal-400 focus-within:ring">
+            <span className="whitespace-nowrap font-medium text-slate-500">To</span>
+            <input
+              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none"
+              onChange={(event) => setFilterEndDate(event.target.value)}
+              type="date"
+              value={filterEndDate}
             />
           </label>
         </div>
@@ -1512,8 +1673,11 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                 >
                   <td className="px-4 py-3 font-medium text-slate-900">{item.reservation_no}</td>
                   <td className="px-4 py-3 text-slate-700">
-                    <p>{item.requester_name}</p>
-                    <p className="mt-1 text-xs text-slate-500">{item.requester_phone ?? 'No contact number'}</p>
+                    <p className="font-medium text-slate-900">{item.requester_name}</p>
+                    {item.requester_unit_name ? (
+                      <p className="text-[11px] font-semibold text-teal-800">{item.requester_unit_name}</p>
+                    ) : null}
+                    <p className="mt-0.5 text-xs text-slate-500">{item.requester_phone ?? 'No contact number'}</p>
                   </td>
                   <td className="px-4 py-3 text-slate-700">{item.vehicle_code} ({item.vehicle_name})</td>
                   <td className="px-4 py-3 text-slate-700">{formatDateRange(item.start_at, item.end_at)}</td>
@@ -1537,6 +1701,18 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-2">
+                      {isAdmin && ['pending', 'approved'].includes(item.status) ? (
+                        <button
+                          className="rounded-lg border border-cyan-200 px-2.5 py-1 text-xs font-medium text-cyan-800"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            openRequestView(item.id).catch(() => setError('Failed to load request view.'))
+                          }}
+                          type="button"
+                        >
+                          Edit Dates
+                        </button>
+                      ) : null}
                       <button
                         className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800"
                         onClick={(event) => {
@@ -1546,16 +1722,6 @@ function TravelRequestsPage({ currentUser }: { currentUser: AuthUser }) {
                         type="button"
                       >
                         View
-                      </button>
-                      <button
-                        className="rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-medium text-teal-800"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          printTravelRequest(item)
-                        }}
-                        type="button"
-                      >
-                        Print
                       </button>
                       {isRequester && item.status === 'pending' ? (
                         <button

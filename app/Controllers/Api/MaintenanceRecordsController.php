@@ -165,6 +165,10 @@ class MaintenanceRecordsController
             return 'cost must be a non-negative number';
         }
 
+        if (isset($input['next_service_odometer_km']) && trim((string) $input['next_service_odometer_km']) !== '' && (!is_numeric((string) $input['next_service_odometer_km']) || (float) $input['next_service_odometer_km'] < 0)) {
+            return 'next_service_odometer_km must be a non-negative number';
+        }
+
         return null;
     }
 
@@ -184,6 +188,7 @@ class MaintenanceRecordsController
             'odometer_km' => $this->nullableFloat($input['odometer_km'] ?? null),
             'cost' => $this->nullableFloat($input['cost'] ?? null),
             'next_service_date' => $this->nullableString($input['next_service_date'] ?? null),
+            'next_service_odometer_km' => $this->nullableFloat($input['next_service_odometer_km'] ?? null),
             'status' => (string) $input['status'],
         ];
     }

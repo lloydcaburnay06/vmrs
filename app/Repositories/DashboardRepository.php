@@ -420,28 +420,85 @@ class DashboardRepository
     {
         $rows = $this->db->query(
             "SELECT mr.id,
+                    v.id AS vehicle_id,
                     v.vehicle_code,
                     CONCAT(v.make, ' ', v.model) AS vehicle_name,
+                    v.odometer_km AS current_odometer_km,
                     mr.next_service_date,
+                    mr.next_service_odometer_km,
                     mr.status,
-                    DATEDIFF(mr.next_service_date, CURDATE()) AS days_remaining
+                    CASE
+                        WHEN mr.next_service_date IS NULL THEN NULL
+                        ELSE DATEDIFF(mr.next_service_date, CURDATE())
+                    END AS days_remaining,
+                    CASE
+                        WHEN mr.next_service_odometer_km IS NULL THEN NULL
+                        ELSE (mr.next_service_odometer_km - v.odometer_km)
+                    END AS km_remaining
              FROM maintenance_records mr
              INNER JOIN vehicles v ON v.id = mr.vehicle_id
-             WHERE mr.next_service_date IS NOT NULL
-               AND mr.next_service_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)
-             ORDER BY mr.next_service_date ASC
-             LIMIT 6"
+             WHERE mr.maintenance_type = 'preventive'
+               AND mr.status != 'cancelled'
+               AND (
+                    (mr.next_service_date IS NOT NULL AND mr.next_service_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY))
+                    OR
+                    (mr.next_service_odometer_km IS NOT NULL AND (mr.next_service_odometer_km - v.odometer_km) <= 500)
+               )
+               AND mr.id = (
+                   SELECT mr2.id
+                   FROM maintenance_records mr2
+                   WHERE mr2.vehicle_id = mr.vehicle_id
+                     AND mr2.maintenance_type = 'preventive'
+                     AND mr2.status != 'cancelled'
+                   ORDER BY mr2.service_date DESC, mr2.id DESC
+                   LIMIT 1
+               )
+             ORDER BY
+                CASE
+                    WHEN (mr.next_service_date IS NOT NULL AND mr.next_service_date < CURDATE())
+                      OR (mr.next_service_odometer_km IS NOT NULL AND (mr.next_service_odometer_km - v.odometer_km) <= 0)
+                    THEN 0
+                    ELSE 1
+                END ASC,
+                LEAST(
+                    COALESCE(DATEDIFF(mr.next_service_date, CURDATE()), 999999),
+                    COALESCE(ROUND((mr.next_service_odometer_km - v.odometer_km) / 50), 999999)
+                ) ASC
+             LIMIT 8"
         )->fetchAll();
 
         return array_map(
-            static fn(array $row): array => [
-                'id' => (int) $row['id'],
-                'vehicle_code' => (string) $row['vehicle_code'],
-                'vehicle_name' => (string) $row['vehicle_name'],
-                'next_service_date' => (string) $row['next_service_date'],
-                'status' => (string) $row['status'],
-                'days_remaining' => (int) $row['days_remaining'],
-            ],
+            static function (array $row): array {
+                $days = $row['days_remaining'] !== null ? (int) $row['days_remaining'] : null;
+                $km = $row['km_remaining'] !== null ? (float) $row['km_remaining'] : null;
+
+                $dateDue = $days !== null && $days <= 30;
+                $odoDue = $km !== null && $km <= 500;
+
+                $dueReason = 'date';
+                if ($dateDue && $odoDue) {
+                    $dueReason = 'both';
+                } elseif ($odoDue) {
+                    $dueReason = 'odometer';
+                }
+
+                $isOverdue = ($days !== null && $days < 0) || ($km !== null && $km <= 0);
+
+                return [
+                    'id' => (int) $row['id'],
+                    'vehicle_id' => (int) $row['vehicle_id'],
+                    'vehicle_code' => (string) $row['vehicle_code'],
+                    'vehicle_name' => (string) $row['vehicle_name'],
+                    'current_odometer_km' => (float) $row['current_odometer_km'],
+                    'next_service_date' => $row['next_service_date'] !== null ? (string) $row['next_service_date'] : null,
+                    'next_service_odometer_km' => $row['next_service_odometer_km'] !== null ? (float) $row['next_service_odometer_km'] : null,
+                    'days_remaining' => $days,
+                    'km_remaining' => $km !== null ? (int) round($km) : null,
+                    'status' => (string) $row['status'],
+                    'due_reason' => $dueReason,
+                    'is_overdue' => $isOverdue,
+                ];
+            },
             $rows
         );
     }
@@ -456,7 +513,9 @@ class DashboardRepository
             "SELECT r.id,
                     r.reservation_no,
                     CONCAT(req.first_name, ' ', req.last_name) AS requester_name,
+                    v.id AS vehicle_id,
                     v.vehicle_code,
+                    CONCAT(v.make, ' ', v.model) AS vehicle_name,
                     r.purpose,
                     r.start_at,
                     r.status,
@@ -476,7 +535,9 @@ class DashboardRepository
                 'id' => (int) $row['id'],
                 'reservation_no' => (string) $row['reservation_no'],
                 'requester_name' => (string) $row['requester_name'],
+                'vehicle_id' => (int) $row['vehicle_id'],
                 'vehicle_code' => (string) $row['vehicle_code'],
+                'vehicle_name' => (string) $row['vehicle_name'],
                 'purpose' => (string) $row['purpose'],
                 'start_at' => (string) $row['start_at'],
                 'status' => (string) $row['status'],
@@ -495,7 +556,9 @@ class DashboardRepository
         $rows = $this->fetchAll(
             "SELECT tl.id,
                     r.reservation_no,
+                    v.id AS vehicle_id,
                     v.vehicle_code,
+                    CONCAT(v.make, ' ', v.model) AS vehicle_name,
                     CONCAT(dr.first_name, ' ', dr.last_name) AS driver_name,
                     tl.check_out_at,
                     tl.check_in_at,
@@ -516,7 +579,9 @@ class DashboardRepository
             static fn(array $row): array => [
                 'id' => (int) $row['id'],
                 'reservation_no' => (string) $row['reservation_no'],
+                'vehicle_id' => (int) $row['vehicle_id'],
                 'vehicle_code' => (string) $row['vehicle_code'],
+                'vehicle_name' => (string) $row['vehicle_name'],
                 'driver_name' => $row['driver_name'] !== null ? (string) $row['driver_name'] : null,
                 'check_out_at' => $row['check_out_at'] !== null ? (string) $row['check_out_at'] : null,
                 'check_in_at' => $row['check_in_at'] !== null ? (string) $row['check_in_at'] : null,

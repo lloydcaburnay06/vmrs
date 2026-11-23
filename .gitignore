@@ -36,6 +36,13 @@ public/admin/apple-touch-icon.png
 public/admin/favicon.png
 public/admin/logo.png
 
+# Runtime secrets and local config
+.env
+.env.*
+!.env.example
+config/database.local.php
+storage/
+
 # Local scratch files / exports
 tmp_*.php
 frontend.zip

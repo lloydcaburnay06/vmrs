@@ -9,9 +9,12 @@ import DriverSchedulesPage from './pages/DriverSchedulesPage'
 import TripLogsPage from './pages/TripLogsPage'
 import DriverWorkSchedulesPage from './pages/DriverWorkSchedulesPage'
 import TravelRequestsPage from './pages/TravelRequestsPage'
+import AllTravelsPage from './pages/AllTravelsPage'
 import UsersPage from './pages/UsersPage'
 import DriversPage from './pages/DriversPage'
+import DriverProfilePage from './pages/DriverProfilePage'
 import VehiclesPage from './pages/VehiclesPage'
+import VehicleProfilePage from './pages/VehicleProfilePage'
 import MaintenanceRecordsPage from './pages/MaintenanceRecordsPage'
 import FuelLogsPage from './pages/FuelLogsPage'
 import LocationsPage from './pages/LocationsPage'
@@ -60,8 +63,8 @@ function canAccessNavItem(label: string, role: string) {
     return role === 'admin' || role === 'manager'
   }
 
-  if (['Driver Schedules', 'Driver Work Schedules', 'Trip Logs'].includes(label)) {
-    if (label === 'Trip Logs') {
+  if (['Driver Schedules', 'Driver Work Schedules', 'Driver Profiles', 'Trip Logs'].includes(label)) {
+    if (label === 'Trip Logs' || label === 'Driver Profiles') {
       return role === 'admin' || role === 'manager' || role === 'driver' || role === 'cao'
     }
 
@@ -177,11 +180,7 @@ function App() {
       <Route
         element={
           user ? (
-            <AdminShell
-              onProfileUpdated={(nextUser) => setUser(nextUser)}
-              onLogout={() => setUser(null)}
-              user={user}
-            />
+            <AdminShell onProfileUpdated={(nextUser) => setUser(nextUser)} onLogout={() => setUser(null)} user={user} />
           ) : (
             <Navigate replace to="/login" />
           )
@@ -390,8 +389,38 @@ function AdminShell({
   const [loggingOut, setLoggingOut] = useState(false)
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({})
   const [activeSectionLabel, setActiveSectionLabel] = useState('')
+  const [pendingTravelCount, setPendingTravelCount] = useState(0)
   const location = useLocation()
   const navigate = useNavigate()
+
+  const fetchPendingTravelCount = async () => {
+    try {
+      const response = await fetch(`${apiBasePrefix}/api/travel-requests/pending-count`)
+      if (response.ok) {
+        const payload = (await response.json()) as { count: number }
+        setPendingTravelCount(payload.count ?? 0)
+      }
+    } catch {
+      // Ignore network errors on background poll
+    }
+  }
+
+  useEffect(() => {
+    fetchPendingTravelCount().catch(() => {})
+    const intervalId = setInterval(() => {
+      fetchPendingTravelCount().catch(() => {})
+    }, 30000)
+
+    const handleRefresh = () => {
+      fetchPendingTravelCount().catch(() => {})
+    }
+    window.addEventListener('vmrs:refresh-pending-count', handleRefresh)
+
+    return () => {
+      clearInterval(intervalId)
+      window.removeEventListener('vmrs:refresh-pending-count', handleRefresh)
+    }
+  }, [])
 
   const visibleSections = useMemo(
     () =>
@@ -473,7 +502,14 @@ function AdminShell({
                       }
                       type="button"
                     >
-                      <span>{section.label}</span>
+                      <div className="flex items-center gap-2">
+                        <span>{section.label}</span>
+                        {section.label === 'Operations' && pendingTravelCount > 0 ? (
+                          <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white normal-case tracking-normal shadow-xs animate-pulse">
+                            {pendingTravelCount}
+                          </span>
+                        ) : null}
+                      </div>
                       <span className="text-[11px] text-teal-700">{isOpen ? 'Hide' : 'Show'}</span>
                     </button>
 
@@ -484,7 +520,7 @@ function AdminShell({
 
                           return (
                             <Link
-                              className={`block rounded-xl px-4 py-2.5 text-sm font-medium transition ${
+                              className={`flex items-center justify-between rounded-xl px-4 py-2.5 text-sm font-medium transition ${
                                 active
                                   ? 'bg-teal-700 text-white shadow-sm'
                                   : 'text-slate-700 hover:bg-white hover:text-teal-800'
@@ -492,7 +528,16 @@ function AdminShell({
                               key={item.path}
                               to={item.path}
                             >
-                              {item.label}
+                              <span>{item.label}</span>
+                              {item.path === '/travel-requests' && pendingTravelCount > 0 ? (
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold shadow-xs ${
+                                    active ? 'bg-amber-400 text-amber-950' : 'bg-amber-500 text-white animate-pulse'
+                                  }`}
+                                >
+                                  {pendingTravelCount}
+                                </span>
+                              ) : null}
                             </Link>
                           )
                         })}
@@ -511,7 +556,7 @@ function AdminShell({
 
                     return (
                       <button
-                        className={`flex items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.18em] transition ${
+                        className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.18em] transition ${
                           active
                             ? 'bg-[linear-gradient(135deg,_#0f766e,_#155e75)] text-white shadow-[0_10px_24px_rgba(15,118,110,0.18)]'
                             : 'text-slate-500 hover:bg-white hover:text-teal-800'
@@ -520,8 +565,22 @@ function AdminShell({
                         onClick={() => setActiveSectionLabel(section.label)}
                         type="button"
                       >
-                        <SectionIcon active={active} label={section.label} />
-                        <span>{section.label}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <SectionIcon active={active} label={section.label} />
+                          <span className="truncate">{section.label}</span>
+                        </div>
+                        {section.label === 'Operations' && pendingTravelCount > 0 ? (
+                          <span
+                            className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold shadow-xs transition ${
+                              active
+                                ? 'bg-amber-400 text-amber-950 ring-1 ring-white/40'
+                                : 'bg-amber-500 text-white'
+                            }`}
+                            title={`${pendingTravelCount} pending travel request${pendingTravelCount === 1 ? '' : 's'}`}
+                          >
+                            {pendingTravelCount}
+                          </span>
+                        ) : null}
                       </button>
                     )
                   })}
@@ -567,7 +626,20 @@ function AdminShell({
                             <div className="flex items-center gap-3">
                               <ItemIcon active={active} />
                               <div className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-semibold">{item.label}</span>
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="block truncate text-sm font-semibold">{item.label}</span>
+                                  {item.path === '/travel-requests' && pendingTravelCount > 0 ? (
+                                    <span
+                                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold tracking-tight shadow-xs ${
+                                        active
+                                          ? 'bg-amber-400 text-amber-950 ring-1 ring-white/40'
+                                          : 'bg-amber-500 text-white animate-pulse'
+                                      }`}
+                                    >
+                                      {pendingTravelCount}
+                                    </span>
+                                  ) : null}
+                                </div>
                                 <span
                                   className={`block truncate text-[11px] ${
                                     active ? 'text-teal-100' : 'text-slate-400 group-hover:text-teal-700'
@@ -647,11 +719,14 @@ function AdminShell({
               <Route element={<DriverSchedulesPage currentUser={user} />} path="/driver-schedules" />
               <Route element={<TripLogsPage currentUser={user} />} path="/trip-logs" />
               <Route element={<DriverWorkSchedulesPage currentUser={user} />} path="/driver-work-schedules" />
-              <Route element={<TravelRequestsPage currentUser={user} />} path="/travel-requests" />
+              <Route element={<TravelRequestsPage currentUser={user} mode="active_only" />} path="/travel-requests" />
+              <Route element={<AllTravelsPage currentUser={user} />} path="/all-travels" />
               <Route element={<RegistrationApprovalsPage currentUser={user} />} path="/registrations" />
               <Route element={<UsersPage currentUser={user} />} path="/users" />
               <Route element={<DriversPage currentUser={user} />} path="/drivers" />
+              <Route element={<DriverProfilePage currentUser={user} />} path="/driver-profile" />
               <Route element={<VehiclesPage currentUser={user} />} path="/vehicles" />
+              <Route element={<VehicleProfilePage currentUser={user} />} path="/vehicle-profile" />
               <Route element={<MaintenanceRecordsPage currentUser={user} />} path="/maintenance-records" />
               <Route element={<FuelLogsPage currentUser={user} />} path="/fuel-logs" />
               <Route element={<LocationsPage currentUser={user} />} path="/locations" />

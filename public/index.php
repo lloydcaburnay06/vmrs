@@ -18,6 +18,7 @@ use App\Controllers\Api\RolesController;
 use App\Controllers\Api\ScheduleGeneratorController;
 use App\Controllers\Api\TravelRequestsController;
 use App\Controllers\Api\TripLogsController;
+use App\Controllers\Api\UnitsController;
 use App\Controllers\Api\VehicleTypesAdminController;
 use App\Controllers\Api\VehicleTypesController;
 use App\Controllers\Api\VehiclesController;
@@ -35,6 +36,7 @@ use App\Repositories\ReservationRepository;
 use App\Repositories\RoleRepository;
 use App\Repositories\TravelRequestRepository;
 use App\Repositories\TripLogRepository;
+use App\Repositories\UnitRepository;
 use App\Repositories\UserRepository;
 use App\Repositories\VehicleRepository;
 use App\Repositories\VehicleTypeRepository;
@@ -42,10 +44,51 @@ use App\Repositories\LocationRepository;
 use App\Repositories\MaintenanceRecordRepository;
 use App\Services\ReservationConflictService;
 use App\Services\AuditLogger;
+use App\Services\LoginThrottle;
 use App\Services\GreedyScheduleGeneratorService;
 use App\Services\DriverWorkScheduleGeneratorService;
 
-session_start();
+/**
+ * Load a simple .env file for local development and copied deployments.
+ * Existing process environment variables still win.
+ */
+$loadEnvFile = static function (string $filePath): void {
+    if (!is_file($filePath)) {
+        return;
+    }
+
+    $lines = file($filePath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines === false) {
+        return;
+    }
+
+    foreach ($lines as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($trimmed, '=')) {
+            continue;
+        }
+
+        [$name, $value] = array_map('trim', explode('=', $trimmed, 2));
+        $name = strtoupper($name);
+        if ($name === '' || getenv($name) !== false) {
+            continue;
+        }
+
+        if (
+            (str_starts_with($value, '"') && str_ends_with($value, '"')) ||
+            (str_starts_with($value, "'") && str_ends_with($value, "'"))
+        ) {
+            $value = substr($value, 1, -1);
+        }
+
+        $value = stripcslashes($value);
+        putenv($name . '=' . $value);
+        $_ENV[$name] = $value;
+        $_SERVER[$name] = $value;
+    }
+};
+
+$loadEnvFile(__DIR__ . '/../.env');
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'App\\';
@@ -68,6 +111,68 @@ $dbConfig = require __DIR__ . '/../config/database.php';
 
 date_default_timezone_set((string) ($config['timezone'] ?? 'UTC'));
 
+$appEnvironment = strtolower((string) ($config['env'] ?? 'production'));
+$isProduction = $appEnvironment === 'production';
+$isHttpsRequest = static function (): bool {
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        return true;
+    }
+
+    $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '';
+    return is_string($forwardedProto) && strtolower($forwardedProto) === 'https';
+};
+
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+ini_set('session.cookie_httponly', '1');
+ini_set('session.cookie_secure', $isHttpsRequest() ? '1' : '0');
+ini_set('session.cookie_samesite', 'Lax');
+
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path' => '/',
+    'domain' => '',
+    'secure' => $isHttpsRequest(),
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+
+session_start();
+
+if (!isset($_SESSION['_csrf_token']) || !is_string($_SESSION['_csrf_token']) || $_SESSION['_csrf_token'] === '') {
+    $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+}
+
+header('X-Frame-Options: DENY');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+
+$ensureCsrfToken = static function (): string {
+    if (!isset($_SESSION['_csrf_token']) || !is_string($_SESSION['_csrf_token']) || $_SESSION['_csrf_token'] === '') {
+        $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+    }
+
+    return (string) $_SESSION['_csrf_token'];
+};
+
+$unsafeMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
+$csrfExemptPaths = [
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/health',
+];
+
+$requireCsrfToken = static function () use ($ensureCsrfToken): void {
+    $expectedToken = $ensureCsrfToken();
+    $providedToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+
+    if (!is_string($providedToken) || $providedToken === '' || !hash_equals($expectedToken, $providedToken)) {
+        Response::json(['error' => 'CSRF token mismatch'], 403);
+        exit;
+    }
+};
+
 $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $requestUri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $basePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
@@ -86,17 +191,22 @@ if (str_starts_with($path, '/api/')) {
     try {
         $db = Database::connection($dbConfig);
     } catch (Throwable $error) {
-        Response::json([
-            'error' => 'Database connection failed',
-            'message' => $error->getMessage(),
-        ], 500);
+        $payload = ['error' => 'Database connection failed'];
+        if (!$isProduction) {
+            $payload['message'] = $error->getMessage();
+        }
+
+        Response::json($payload, 500);
         exit;
     }
 
     $router = new Router();
     $auditLogRepository = new AuditLogRepository($db);
     $auditLogger = new AuditLogger($auditLogRepository);
-    $authController = new AuthController(new AuthRepository($db), $auditLogger);
+    $loginThrottle = new LoginThrottle();
+    $unitRepository = new UnitRepository($db);
+    $unitsController = new UnitsController($unitRepository);
+    $authController = new AuthController(new AuthRepository($db), $auditLogger, $loginThrottle, $unitRepository);
     $auditLogsController = new AuditLogsController($auditLogRepository);
     $dashboardController = new DashboardController(new DashboardRepository($db));
     $reservationController = new ReservationController(
@@ -104,7 +214,7 @@ if (str_starts_with($path, '/api/')) {
     );
     $fuelLogsController = new FuelLogsController(new FuelLogRepository($db), $auditLogger);
     $rolesController = new RolesController(new RoleRepository($db));
-    $usersController = new UsersController(new UserRepository($db), $auditLogger);
+    $usersController = new UsersController(new UserRepository($db), $auditLogger, $unitRepository);
     $vehicleTypesController = new VehicleTypesController(new VehicleTypeRepository($db));
     $locationsController = new LocationsController(new LocationRepository($db));
     $locationsAdminController = new LocationsAdminController(new LocationRepository($db), $auditLogger);
@@ -112,9 +222,11 @@ if (str_starts_with($path, '/api/')) {
     $registrationApprovalsController = new RegistrationApprovalsController(new UserRepository($db), $auditLogger);
     $vehiclesController = new VehiclesController(new VehicleRepository($db), $auditLogger);
     $driversController = new DriversController(new DriverRepository($db), $auditLogger);
+    $driverWorkScheduleRepository = new DriverWorkScheduleRepository($db);
     $travelRequestsController = new TravelRequestsController(
         new TravelRequestRepository($db),
         new DriverRepository($db),
+        $driverWorkScheduleRepository,
         new VehicleRepository($db),
         $auditLogger,
     );
@@ -126,11 +238,11 @@ if (str_starts_with($path, '/api/')) {
         $auditLogger,
     );
     $driverWorkSchedulesController = new DriverWorkSchedulesController(
-        new DriverWorkScheduleRepository($db),
+        $driverWorkScheduleRepository,
         new DriverRepository($db),
         new DriverWorkScheduleGeneratorService(
             new DriverRepository($db),
-            new DriverWorkScheduleRepository($db),
+            $driverWorkScheduleRepository,
         ),
         $auditLogger,
     );
@@ -194,6 +306,8 @@ $router->get('/api/health', static fn() => Response::json([
     'status' => 'ok',
     'timestamp' => date(DATE_ATOM),
 ]));
+
+$router->get('/api/units', static fn() => $unitsController->index());
 
 $router->post('/api/auth/login', static fn() => $authController->login());
 $router->post('/api/auth/register', static fn() => $authController->register());
@@ -417,6 +531,11 @@ $router->delete('/api/admin/locations/item', static function () use ($requireMan
     $locationsAdminController->destroy($id);
 });
 
+$router->get('/api/vehicles/profile', static function () use ($requireAuth, $authUser, $vehiclesController): void {
+    $requireAuth();
+    $vehiclesController->profile($authUser());
+});
+
 $router->get('/api/vehicles', static function () use ($requireAuth, $vehiclesController): void {
     $requireAuth();
     $vehiclesController->index();
@@ -555,8 +674,13 @@ $router->delete('/api/vehicles/item', static function () use ($requireAdmin, $ve
     $vehiclesController->destroy($id);
 });
 
-$router->get('/api/drivers', static function () use ($requireAdminOrCao, $driversController): void {
-    $requireAdminOrCao();
+$router->get('/api/drivers/profile', static function () use ($requireAuth, $authUser, $driversController): void {
+    $requireAuth();
+    $driversController->profile($authUser());
+});
+
+$router->get('/api/drivers', static function () use ($requireManagerAdminOrCao, $driversController): void {
+    $requireManagerAdminOrCao();
     $driversController->index();
 });
 
@@ -604,6 +728,11 @@ $router->delete('/api/drivers/item', static function () use ($requireAdmin, $dri
 $router->get('/api/travel-requests', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
     $requireAuth();
     $travelRequestsController->index($authUser());
+});
+
+$router->get('/api/travel-requests/pending-count', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
+    $requireAuth();
+    $travelRequestsController->pendingCount($authUser());
 });
 
 $router->get('/api/travel-requests/item', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
@@ -695,6 +824,18 @@ $router->post('/api/travel-requests/update-approved-assignment', static function
     $travelRequestsController->updateApprovedAssignment($id, $authUser());
 });
 
+$router->post('/api/travel-requests/update-schedule-window', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
+    $requireAuth();
+    $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+    if ($id <= 0) {
+        Response::json(['error' => 'id is required'], 422);
+        return;
+    }
+
+    $travelRequestsController->updateScheduleWindow($id, $authUser());
+});
+
 $router->post('/api/travel-requests/manager-cancel', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
     $requireAuth();
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
@@ -710,6 +851,11 @@ $router->post('/api/travel-requests/manager-cancel', static function () use ($re
 $router->get('/api/travel-requests/driver-options', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
     $requireAuth();
     $travelRequestsController->driverOptions($authUser());
+});
+
+$router->get('/api/travel-requests/available-drivers', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
+    $requireAuth();
+    $travelRequestsController->availableDrivers($authUser());
 });
 
 $router->get('/api/travel-requests/calendar', static function () use ($requireAuth, $authUser, $travelRequestsController): void {
@@ -749,6 +895,18 @@ $router->post('/api/trip-logs/complete', static function () use ($requireAuth, $
     }
 
     $tripLogsController->complete($id, $authUser());
+});
+
+$router->post('/api/trip-logs/update', static function () use ($requireAdmin, $authUser, $tripLogsController): void {
+    $requireAdmin();
+    $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+    if ($id <= 0) {
+        Response::json(['error' => 'id is required'], 422);
+        return;
+    }
+
+    $tripLogsController->updateCompleted($id, $authUser());
 });
 
 $router->get('/api/driver-schedules', static function () use ($requireAuth, $authUser, $driverSchedulesController): void {
@@ -852,6 +1010,10 @@ $router->post('/api/schedule/generate', static function () use ($requireAuth, $a
     $requireAuth();
     $scheduleGeneratorController->generate($authUser());
 });
+
+    if (in_array(strtoupper($requestMethod), $unsafeMethods, true) && !in_array($path, $csrfExemptPaths, true)) {
+        $requireCsrfToken();
+    }
 }
 
 $buildDirectoryPath = realpath(__DIR__ . '/../dist');
@@ -953,12 +1115,22 @@ if (file_exists($spaEntry)) {
             $html
         ) ?? $html;
 
-        $basePathScript = sprintf(
-            '<script>window.__VMRS_BASE_PATH__ = %s;</script>',
-            json_encode($publicBasePath, JSON_THROW_ON_ERROR)
+        $basePathMeta = sprintf(
+            '<meta name="vmrs-base-path" content="%s">',
+            htmlspecialchars($publicBasePath, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
         );
+        $apiBaseUrlMeta = sprintf(
+            '<meta name="vmrs-api-base-url" content="%s">',
+            htmlspecialchars((string) ($config['api_base_url'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+        );
+        header('Content-Security-Policy: default-src \'self\'; base-uri \'self\'; frame-ancestors \'self\'; object-src \'none\'; img-src \'self\' data:; style-src \'self\' \'unsafe-inline\'; script-src \'self\'');
+        header('X-Frame-Options: DENY');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: same-origin');
+        header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         header('Content-Type: text/html; charset=utf-8');
-        echo str_replace('</head>', $basePathScript . PHP_EOL . '</head>', $html);
+        echo str_replace('</head>', $basePathMeta . PHP_EOL . $apiBaseUrlMeta . PHP_EOL . '</head>', $html);
         exit;
     }
 
